@@ -92,13 +92,13 @@ public static class WindowsCommand
             throw new ArgumentException("可执行文件路径不能为空。", nameof(applicationPath));
         }
 
-        if (applicationPath.IndexOfAny(new[] { '"', '\0' }) >= 0 || (arguments != null && arguments.IndexOf('\0') >= 0))
+        if (applicationPath.IndexOfAny(['"', '\0']) >= 0 || (arguments != null && arguments.IndexOf('\0') >= 0))
         {
             throw new ArgumentException("可执行文件路径或参数包含无效字符。");
         }
 
         applicationPath = Environment.ExpandEnvironmentVariables(applicationPath);
-        if (applicationPath.IndexOfAny(new[] { '"', '\0' }) >= 0)
+        if (applicationPath.IndexOfAny(['"', '\0']) >= 0)
         {
             throw new ArgumentException("展开后的可执行文件路径包含无效字符。", nameof(applicationPath));
         }
@@ -218,9 +218,8 @@ public static class WindowsCommand
         int lastError = 0;
         try
         {
-            foreach (var process in processes)
+            foreach (var handle in processes.Select(process => OpenProcess(0x1000, false, process.Id)))
             {
-                IntPtr handle = OpenProcess(0x1000, false, process.Id);
                 if (handle == IntPtr.Zero)
                 {
                     lastError = Marshal.GetLastWin32Error();
@@ -441,16 +440,18 @@ public static class WindowsCommand
         }
 
         int error = Marshal.GetLastWin32Error();
-        if (error != 0)
+        if (error == 0)
         {
-            if (error == 1300)
-            {
-                throw new Win32Exception(error, "当前访问令牌未包含权限 " + name +
-                                                "。请以管理员身份运行调用程序；如果已经提升，请检查线程模拟令牌和本地安全策略。");
-            }
-
-            throw new Win32Exception(error, "无法启用权限 " + name + "。");
+            return;
         }
+
+        if (error == 1300)
+        {
+            throw new Win32Exception(error, "当前访问令牌未包含权限 " + name +
+                "。请以管理员身份运行调用程序；如果已经提升，请检查线程模拟令牌和本地安全策略。");
+        }
+
+        throw new Win32Exception(error, "无法启用权限 " + name + "。");
     }
 
     private static void CloseIfValid(IntPtr handle)
