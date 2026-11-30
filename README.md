@@ -1747,6 +1747,20 @@ var (totalInterest, actualInterest, savedInterest, totalRepayment, actualPayment
 实际还款总额actualPayment：1403845.58
 总还款期数paymentPlans：258期，**List类型，每条记录可以展示当期的利率，利息，本金，剩余本金等信息**
 
+### 54. 以 SYSTEM 或 TrustedInstaller 身份启动程序（仅支持 Windows）
+
+```csharp
+using Masuit.Tools.Win32;
+
+int systemPid = WindowsCommand.ExecuteAsSystem("cmd.exe", "/k whoami /user");
+int installerPid = WindowsCommand.ExecuteAsTrustedInstaller("cmd.exe", "/k whoami /groups");
+```
+
+- 第一个参数为可执行文件路径或名称，第二个参数为可选的原始命令行参数。方法启动进程后立即返回其进程 ID，不等待退出，也不捕获输出；需要以当前身份执行命令并读取输出时可使用 `WindowsCommand.Execute`。
+- 调用程序须以提升的管理员权限运行，并具备 `SeDebugPrivilege` 等所需权限；如果报错 1300，请检查是否以管理员身份启动，以及线程模拟令牌和本地安全策略是否授予该权限。
+- `ExecuteAsTrustedInstaller` 会在需要时启动 TrustedInstaller 服务，不会主动停止该服务。新进程的用户为 LocalSystem，其令牌包含启用的 TrustedInstaller 服务 SID。
+- 这些身份具有很高的系统权限，仅应运行可信程序和参数；不要直接拼接不可信输入。
+
 # Asp.Net MVC和Asp.Net Core的支持断点续传和多线程下载的ResumeFileResult
 
 在ASP.NET Core中通过MVC/WebAPI应用程序传输文件数据时使用断点续传以及多线程下载支持。
