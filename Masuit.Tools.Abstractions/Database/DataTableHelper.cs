@@ -114,10 +114,10 @@ namespace Masuit.Tools.Database
             {
                 if (p.PropertyType.IsGenericType && p.PropertyType.GetGenericTypeDefinition() == typeof(Nullable<>))
                 {
-                    return new DataColumn(p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name, Nullable.GetUnderlyingType(p.PropertyType));
+                    return new DataColumn(headerSelector?.Invoke(p) ?? p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name, Nullable.GetUnderlyingType(p.PropertyType));
                 }
 
-                return new DataColumn(p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name, p.PropertyType);
+                return new DataColumn(headerSelector?.Invoke(p) ?? p.GetCustomAttribute<DescriptionAttribute>()?.Description ?? p.Name, p.PropertyType);
             }).ToArray());
             list.ForEach(item => result.LoadDataRow(properties.Select(p => p.GetValue(item)).ToArray(), true));
             return result;

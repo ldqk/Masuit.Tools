@@ -10,6 +10,7 @@ using System.Data;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using DocumentFormat.OpenXml.Drawing;
 using DocumentFormat.OpenXml.Drawing.Spreadsheet;
 using DocumentFormat.OpenXml.Spreadsheet;
@@ -74,11 +75,25 @@ public static class ExcelExtension
     /// <returns>内存流</returns>
     public static PooledMemoryStream ToExcel<T>(this Dictionary<string, IEnumerable<T>> sheetTables, string password = null, ColumnSettings settings = null, bool mergeCells = false)
     {
+        return ToExcel(sheetTables, password, settings, mergeCells, null);
+    }
+
+    /// <summary>
+    /// 将多个集合填充到Excel，并自定义表头
+    /// </summary>
+    /// <param name="sheetTables">sheet名和集合的映射</param>
+    /// <param name="password">打开文件的密码</param>
+    /// <param name="settings">列设置</param>
+    /// <param name="mergeCells">是否合并相邻且值相同的单元格</param>
+    /// <param name="headerSelector">用于选择列名的函数，返回null时使用属性名</param>
+    /// <returns>内存流</returns>
+    public static PooledMemoryStream ToExcel<T>(this Dictionary<string, IEnumerable<T>> sheetTables, string password, ColumnSettings settings, bool mergeCells, Func<PropertyInfo, string> headerSelector)
+    {
         using var workbook = new XLWorkbook();
         var pictureHyperlinks = new List<PictureHyperlink>();
         foreach (var pair in sheetTables)
         {
-            CreateObjectWorksheet(workbook, pair, settings, mergeCells, pictureHyperlinks);
+            CreateObjectWorksheet(workbook, pair, settings, mergeCells, pictureHyperlinks, headerSelector);
         }
 
         return SaveAsStream(workbook, password, pictureHyperlinks);
@@ -130,9 +145,23 @@ public static class ExcelExtension
     /// <returns>内存流</returns>
     public static PooledMemoryStream ToExcel<T>(this IEnumerable<T> table, string password = null, ColumnSettings settings = null, bool mergeCells = false)
     {
+        return ToExcel(table, password, settings, mergeCells, null);
+    }
+
+    /// <summary>
+    /// 将集合填充到Excel，并自定义表头
+    /// </summary>
+    /// <param name="table">集合</param>
+    /// <param name="password">打开文件的密码</param>
+    /// <param name="settings">列设置</param>
+    /// <param name="mergeCells">是否合并相邻且值相同的单元格</param>
+    /// <param name="headerSelector">用于选择列名的函数，返回null时使用属性名</param>
+    /// <returns>内存流</returns>
+    public static PooledMemoryStream ToExcel<T>(this IEnumerable<T> table, string password, ColumnSettings settings, bool mergeCells, Func<PropertyInfo, string> headerSelector)
+    {
         using var workbook = new XLWorkbook();
         var pictureHyperlinks = new List<PictureHyperlink>();
-        CreateObjectWorksheet(workbook, new KeyValuePair<string, IEnumerable<T>>("Sheet1", table), settings, mergeCells, pictureHyperlinks);
+        CreateObjectWorksheet(workbook, new KeyValuePair<string, IEnumerable<T>>("Sheet1", table), settings, mergeCells, pictureHyperlinks, headerSelector);
         return SaveAsStream(workbook, password, pictureHyperlinks);
     }
 
@@ -206,14 +235,27 @@ public static class ExcelExtension
     /// <param name="mergeCells">是否合并相邻且值相同的单元格</param>
     public static void CreateWorksheet<T>(this XLWorkbook workbook, KeyValuePair<string, IEnumerable<T>> table, ColumnSettings settings = null, bool mergeCells = false)
     {
-        CreateObjectWorksheet(workbook, table, settings, mergeCells, null);
+        CreateWorksheet(workbook, table, settings, mergeCells, null);
     }
 
-    private static void CreateObjectWorksheet<T>(XLWorkbook workbook, KeyValuePair<string, IEnumerable<T>> table, ColumnSettings settings, bool mergeCells, List<PictureHyperlink> pictureHyperlinks)
+    /// <summary>
+    /// 创建并填充集合对应的工作表，并自定义表头
+    /// </summary>
+    /// <param name="workbook">Excel工作簿</param>
+    /// <param name="table">sheet名和集合的映射</param>
+    /// <param name="settings">列设置</param>
+    /// <param name="mergeCells">是否合并相邻且值相同的单元格</param>
+    /// <param name="headerSelector">用于选择列名的函数，返回null时使用属性名</param>
+    public static void CreateWorksheet<T>(this XLWorkbook workbook, KeyValuePair<string, IEnumerable<T>> table, ColumnSettings settings, bool mergeCells, Func<PropertyInfo, string> headerSelector)
+    {
+        CreateObjectWorksheet(workbook, table, settings, mergeCells, null, headerSelector);
+    }
+
+    private static void CreateObjectWorksheet<T>(XLWorkbook workbook, KeyValuePair<string, IEnumerable<T>> table, ColumnSettings settings, bool mergeCells, List<PictureHyperlink> pictureHyperlinks, Func<PropertyInfo, string> headerSelector)
     {
         var sheet = workbook.Worksheets.Add(table.Key);
         ConfigureWorksheet(sheet);
-        FillCollection(sheet, table.Value, settings, 1, 1, !mergeCells, pictureHyperlinks);
+        FillCollection(sheet, table.Value, settings, 1, 1, !mergeCells, pictureHyperlinks, headerSelector);
 
         if (mergeCells)
         {
@@ -292,10 +334,24 @@ public static class ExcelExtension
     /// </summary>
     public static void FillWorksheet<T>(this IXLWorksheet sheet, IEnumerable<T> source, ColumnSettings settings = null, int startRow = 1, int startColumn = 1)
     {
-        FillCollection(sheet, source, settings, startRow, startColumn, true, null);
+        FillWorksheet(sheet, source, settings, startRow, startColumn, null);
     }
 
-    private static void FillCollection<T>(IXLWorksheet sheet, IEnumerable<T> source, ColumnSettings settings, int startRow, int startColumn, bool createTable, List<PictureHyperlink> pictureHyperlinks)
+    /// <summary>
+    /// 从集合填充工作表，并自定义表头
+    /// </summary>
+    /// <param name="sheet">Excel工作表</param>
+    /// <param name="source">集合</param>
+    /// <param name="settings">列设置</param>
+    /// <param name="startRow">起始行</param>
+    /// <param name="startColumn">起始列</param>
+    /// <param name="headerSelector">用于选择列名的函数，返回null时使用属性名</param>
+    public static void FillWorksheet<T>(this IXLWorksheet sheet, IEnumerable<T> source, ColumnSettings settings, int startRow, int startColumn, Func<PropertyInfo, string> headerSelector)
+    {
+        FillCollection(sheet, source, settings, startRow, startColumn, true, null, headerSelector);
+    }
+
+    private static void FillCollection<T>(IXLWorksheet sheet, IEnumerable<T> source, ColumnSettings settings, int startRow, int startColumn, bool createTable, List<PictureHyperlink> pictureHyperlinks, Func<PropertyInfo, string> headerSelector)
     {
         var properties = typeof(T).GetProperties().Where(property => property.GetIndexParameters().Length == 0 && property.GetAttribute<ExportIgnoreAttribute>() == null).ToList();
         var items = source as ICollection<T> ?? source.ToList();
@@ -312,7 +368,7 @@ public static class ExcelExtension
         for (var columnIndex = 0; columnIndex < properties.Count; columnIndex++)
         {
             var property = properties[columnIndex];
-            SetCellValue(sheet.Cell(startRow, startColumn + columnIndex), property.Name);
+            SetCellValue(sheet.Cell(startRow, startColumn + columnIndex), headerSelector?.Invoke(property) ?? property.Name);
             if (property.GetAttribute<ColumnFormatAttribute>() is { } format)
             {
                 sheet.Column(startColumn + columnIndex).Style.NumberFormat.Format = format.FormatString;

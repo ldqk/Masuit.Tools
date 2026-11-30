@@ -1267,6 +1267,10 @@ var stream=list.Select(item=>new{
     Avatar=filestream //图片列
 }).ToDataTable().ToExcel("Sheet1"); //自定义列名导出
 var stream=list.ToDataTable("Sheet1").ToExcel("文件密码");
+// 直接导出集合，自定义属性表头（返回 null 时使用属性名）
+var stream=list.ToExcel(null, null, false,
+    headerSelector: p => p.GetCustomAttribute<System.ComponentModel.DescriptionAttribute>()?.Description);
+// GetCustomAttribute 需要 using System.Reflection;
 ```
 
 #### 一些约定规则：
@@ -1274,7 +1278,7 @@ var stream=list.ToDataTable("Sheet1").ToExcel("文件密码");
 1. 图片列支持Stream、Bitmap、IEnumerable `<Stream>`、IEnumerable `<Bitmap>`、IDictionary<string,Stream>、IDictionary<string,MemoryStream>、IDictionary<string,Bitmap>类型；
 2. 其中，如果是IDictionary类型的图片列，字典的键为图片超链接的完整url；
 3. 默认字段名作为列名导出；
-4. 若list是一个具体的强类型，默认会先查找每个字段的Description标记，若有Description标记，则取Description标记作为列名显示
+4. 集合直接导出默认使用属性名作为列名；可通过 `headerSelector` 指定表头，例如读取属性上的 `Description` 标记。使用 `ToDataTable` 转换时也可指定 `headerSelector`。
 5. 具体的强类型，若属性被打上ExcelIgnore或EpplusIgnore标记，则该属性不会被导出；若需要设置字段的格式化输出，可以使用ExcelColumn属性进行标记，也可以通过参数传入一个字典来设置列的格式化输出；
 6. ToExcel方法支持DataTable、List `<DataTable>`、Dictionary<string, DataTable>类型的直接调用
 

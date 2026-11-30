@@ -3,13 +3,33 @@ using DocumentFormat.OpenXml.Packaging;
 using ExcelEncryptor;
 using Masuit.Tools.Excel;
 using SkiaSharp;
+using Masuit.Tools.Database;
+using System.ComponentModel;
 using System.Data;
+using System.Reflection;
 using Xdr = DocumentFormat.OpenXml.Drawing.Spreadsheet;
 
 namespace Masuit.Tools.Excel.Test;
 
 public class ExcelExtensionTests
 {
+    [Fact]
+    public void ToDataTable_HeaderSelector_ExportsPropertyDescriptionToExcel()
+    {
+        var rows = new List<DescribedRow> { new() { Name = "Widget" } };
+        var table = rows.ToDataTable("Report", headerSelector: p =>
+            p.GetCustomAttribute<DescriptionAttribute>()?.Description);
+        using var workbook = new XLWorkbook();
+        workbook.AddWorksheet(table);
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        stream.Position = 0;
+        using var exported = new XLWorkbook(stream);
+
+        Assert.Equal("Display name", exported.Worksheet("Report").Cell("A1").GetString());
+        Assert.Equal("Widget", exported.Worksheet("Report").Cell("A2").GetString());
+    }
+
     [Fact]
     public void ToExcel_DataTable_ExportsValuesAndColumnFormats()
     {
@@ -78,6 +98,71 @@ public class ExcelExtensionTests
         Assert.Equal(12.5, worksheet.Cell("B2").GetDouble());
         Assert.Equal("#,##0.00", worksheet.Cell("B2").Style.NumberFormat.Format);
         Assert.Equal(2, worksheet.Tables.Single().Fields.Count());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ToExcel_Collection_UsesHeaderSelector(bool multipleSheets)
+    {
+        var rows = new[] { new ReportRow { Name = "Widget", Amount = 12.5m, InternalCode = "hidden" } };
+        var selectedProperties = new List<string>();
+        string? SelectHeader(PropertyInfo property)
+        {
+            selectedProperties.Add(property.Name);
+            return property.GetCustomAttribute<DescriptionAttribute>()?.Description;
+        }
+
+        using var stream = multipleSheets
+            ? new Dictionary<string, IEnumerable<ReportRow>> { ["First"] = rows, ["Second"] = rows }
+                .ToExcel(null, null, false, SelectHeader)
+            : rows.ToExcel(null, null, false, SelectHeader);
+        using var workbook = new XLWorkbook(stream);
+
+        foreach (var worksheet in workbook.Worksheets)
+        {
+            Assert.Equal("Display name", worksheet.Cell("A1").GetString());
+            Assert.Equal("Amount", worksheet.Cell("B1").GetString());
+            Assert.Equal("Widget", worksheet.Cell("A2").GetString());
+            Assert.Equal(12.5, worksheet.Cell("B2").GetDouble());
+            Assert.Equal("#,##0.00", worksheet.Cell("B2").Style.NumberFormat.Format);
+            Assert.Equal(2, worksheet.Tables.Single().Fields.Count());
+        }
+        Assert.DoesNotContain(nameof(ReportRow.InternalCode), selectedProperties);
+        Assert.Equal(multipleSheets ? 4 : 2, selectedProperties.Count);
+    }
+
+    [Fact]
+    public void CollectionWorksheetMethods_UseHeaderSelector()
+    {
+        var rows = new[] { new DescribedRow { Name = "Widget" } };
+        string? SelectHeader(PropertyInfo property) => property.GetCustomAttribute<DescriptionAttribute>()?.Description;
+        using var workbook = new XLWorkbook();
+        workbook.CreateWorksheet(new KeyValuePair<string, IEnumerable<DescribedRow>>("Created", rows), null, true, SelectHeader);
+        var sheet = workbook.AddWorksheet("Filled");
+        sheet.FillWorksheet(rows, null, 3, 2, SelectHeader);
+
+        Assert.Equal("Display name", workbook.Worksheet("Created").Cell("A1").GetString());
+        Assert.Equal("Widget", workbook.Worksheet("Created").Cell("A2").GetString());
+        Assert.Empty(workbook.Worksheet("Created").Tables);
+        Assert.Equal("Display name", sheet.Cell("B3").GetString());
+        Assert.Equal("Widget", sheet.Cell("B4").GetString());
+    }
+
+    [Fact]
+    public void CollectionOverloads_WithoutHeaderSelector_KeepPropertyNames()
+    {
+        var rows = new[] { new DescribedRow { Name = "Widget" } };
+        using var stream = rows.ToExcel();
+        using var exported = new XLWorkbook(stream);
+        Assert.Equal("Name", exported.Worksheet("Sheet1").Cell("A1").GetString());
+
+        using var workbook = new XLWorkbook();
+        workbook.CreateWorksheet(new KeyValuePair<string, IEnumerable<DescribedRow>>("Created", rows));
+        var sheet = workbook.AddWorksheet("Filled");
+        sheet.FillWorksheet(rows);
+        Assert.Equal("Name", workbook.Worksheet("Created").Cell("A1").GetString());
+        Assert.Equal("Name", sheet.Cell("A1").GetString());
     }
 
     [Fact]
@@ -158,6 +243,7 @@ public class ExcelExtensionTests
 
     private sealed class ReportRow
     {
+        [Description("Display name")]
         public string Name { get; set; } = string.Empty;
 
         [ColumnFormat("#,##0.00")]
@@ -165,5 +251,11 @@ public class ExcelExtensionTests
 
         [ExportIgnore]
         public string InternalCode { get; set; } = string.Empty;
+    }
+
+    private sealed class DescribedRow
+    {
+        [Description("Display name")]
+        public string Name { get; set; } = string.Empty;
     }
 }

@@ -1,17 +1,19 @@
+using System.ComponentModel;
+using System.Reflection;
+using ClosedXML.Excel;
 using Masuit.Tools.AspNetCore.ModelBinder;
+using Masuit.Tools.Database;
+using Masuit.Tools.Excel;
+using Masuit.Tools.Files;
 using SharpCompress.IO;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddControllers();
-builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen();
+var list = new List<MyClass>(){new MyClass(){A = "Value A"}};
+var workbook = new XLWorkbook();
+workbook.AddWorksheet(list.ToDataTable("Sheet1",headerSelector: p => p.GetCustomAttribute<DescriptionAttribute>()?.Description));
+workbook.SaveAs(@"F:\1.xlsx");
 
-var app = builder.Build();
-
-if (app.Environment.IsDevelopment())
+internal class MyClass
 {
-    app.UseSwagger();
-    app.UseSwaggerUI();
+    [Description("This is property A")]
+    public string A { get; set; }
 }
-app.MapControllers();
-app.Run();
