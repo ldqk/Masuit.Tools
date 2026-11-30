@@ -491,10 +491,19 @@ mtd.FileMergeProgressChanged+=(sender, e) =>
 mtd.FileMergedComplete+=(sender,e)=>{
     Console.WriteLine("文件合并完成");
 };
+mtd.DownloadFailed += error => Console.WriteLine("下载失败：" + error);
 mtd.Start();//开始下载
 //mtd.Pause(); // 暂停下载
 //mtd.Resume(); // 继续下载
 ```
+
+下载器使用 HttpClient 并根据实际 Range 响应选择并发下载；暂停后立即调用 Resume
+会等待当前分片停止，服务器不支持 Range 时从头下载。下载失败通过 DownloadFailed
+事件报告（未订阅时写入日志）。旧版 Configure 回调在开始及恢复时各执行一次，仅映射
+请求头、代理、凭据、Cookie、重定向、自动解压及超时；其他 HttpWebRequest 专有设置
+（例如客户端证书和证书验证回调）不会应用。分片请求使用探测得到的强 ETag 或
+Last-Modified 作为 If-Range；服务器未提供这些校验信息时无法检测同长度的内容变更。
+Range 请求固定使用 identity 编码，避免压缩数据与字节偏移不一致。
 
 ### 15.加密解密/hash
 

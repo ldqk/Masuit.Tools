@@ -1,445 +1,356 @@
-﻿using Masuit.Tools.Systems;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
+using Masuit.Tools.Logging;
 
 namespace Masuit.Tools.Net;
 
-/// <summary>
-/// 文件合并改变事件
-/// </summary>
-/// <param name="sender"></param>
-/// <param name="e"></param>
+/// <summary>文件合并改变事件</summary>
 public delegate void FileMergeProgressChangedEventHandler(object sender, int e);
 
-/// <summary>
-/// 多线程下载器
-/// </summary>
+/// <summary>多线程下载器</summary>
 public class MultiThreadDownloader
 {
-    #region 属性
-
+    private const long MinimumSplitSize = 256 * 1024;
+    private readonly object _sync = new();
+    private readonly AsyncOperation _aop;
     private string _url;
     private bool _rangeAllowed;
-    private readonly HttpWebRequest _request;
-    private Action<HttpWebRequest> _requestConfigure = req => req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/80.0.3987.122 Safari/537.36";
+    private bool _paused;
+    private bool _resumePending;
+    private bool _started;
+    private bool _merged;
+    private long _pauseVersion;
+    private Task _run;
+    private CancellationTokenSource _cancellation;
+    private Action<HttpWebRequest> _requestConfigure;
+    private EntityTagHeaderValue _etag;
+    private DateTimeOffset? _lastModified;
 
-    #endregion 属性
-
-    #region 公共属性
-
-    /// <summary>
-    /// RangeAllowed
-    /// </summary>
-    public bool RangeAllowed
-    {
-        get => _rangeAllowed;
-        set => _rangeAllowed = value;
-    }
-
-    /// <summary>
-    /// 临时文件夹
-    /// </summary>
+    /// <summary>RangeAllowed</summary>
+    public bool RangeAllowed { get => _rangeAllowed; set => _rangeAllowed = value; }
+    /// <summary>临时文件夹</summary>
     public string TempFileDirectory { get; set; }
-
-    /// <summary>
-    /// url地址
-    /// </summary>
-    public string Url
-    {
-        get => _url;
-        set => _url = value;
-    }
-
-    /// <summary>
-    /// 第几部分
-    /// </summary>
+    /// <summary>url地址</summary>
+    public string Url { get => _url; set => _url = value; }
+    /// <summary>第几部分</summary>
     public int NumberOfParts { get; set; }
-
-    /// <summary>
-    /// 已接收字节数
-    /// </summary>
-    public long TotalBytesReceived
-    {
-        get
-        {
-            try
-            {
-                lock (this)
-                {
-                    return PartialDownloaderList.Where(t => t != null).Sum(t => t.TotalBytesRead);
-                }
-            }
-            catch
-            {
-                return 0;
-            }
-        }
-    }
-
-    /// <summary>
-    /// 总进度
-    /// </summary>
+    /// <summary>已接收字节数</summary>
+    public long TotalBytesReceived { get { lock (_sync) return PartialDownloaderList.Sum(t => t.TotalBytesRead); } }
+    /// <summary>总进度</summary>
     public float TotalProgress { get; private set; }
-
-    /// <summary>
-    /// 文件大小
-    /// </summary>
+    /// <summary>文件大小；未知长度下载期间为 -1。</summary>
     public long Size { get; private set; }
-
-    /// <summary>
-    /// 下载速度
-    /// </summary>
-    public float TotalSpeedInBytes
-    {
-        get
-        {
-            try
-            {
-                lock (this)
-                {
-                    return PartialDownloaderList.Sum(t => t.SpeedInBytes);
-                }
-            }
-            catch (Exception e)
-            {
-                return 0;
-            }
-        }
-    }
-
-    /// <summary>
-    /// 下载块
-    /// </summary>
+    /// <summary>下载速度</summary>
+    public float TotalSpeedInBytes { get { lock (_sync) return PartialDownloaderList.Sum(t => (long)t.SpeedInBytes); } }
+    /// <summary>下载块</summary>
     public List<PartialDownloader> PartialDownloaderList { get; }
-
-    /// <summary>
-    /// 文件路径
-    /// </summary>
+    /// <summary>文件路径</summary>
     public string FilePath { get; set; }
 
-    #endregion 公共属性
-
-    #region 变量
-
-    /// <summary>
-    /// 总下载进度更新事件
-    /// </summary>
+    /// <summary>总下载进度更新事件</summary>
     public event EventHandler TotalProgressChanged;
-
-    /// <summary>
-    /// 文件合并完成事件
-    /// </summary>
+    /// <summary>文件合并完成事件</summary>
     public event EventHandler FileMergedComplete;
-
-    /// <summary>
-    /// 文件合并事件
-    /// </summary>
+    /// <summary>文件合并事件</summary>
     public event FileMergeProgressChangedEventHandler FileMergeProgressChanged;
+    /// <summary>下载或合并失败事件。未订阅时错误写入日志。</summary>
+    public event Action<Exception> DownloadFailed;
 
-    private readonly AsyncOperation _aop;
-
-    #endregion 变量
-
-    #region 下载管理器
-
-    /// <summary>
-    /// 多线程下载管理器
-    /// </summary>
-    /// <param name="sourceUrl"></param>
-    /// <param name="tempDir"></param>
-    /// <param name="savePath"></param>
-    /// <param name="numOfParts"></param>
+    /// <summary>多线程下载管理器</summary>
     public MultiThreadDownloader(string sourceUrl, string tempDir, string savePath, int numOfParts)
     {
         _url = sourceUrl;
         NumberOfParts = numOfParts;
         TempFileDirectory = tempDir;
+        FilePath = savePath;
         PartialDownloaderList = new List<PartialDownloader>();
         _aop = AsyncOperationManager.CreateOperation(null);
-        FilePath = savePath;
-        _request = WebRequest.Create(sourceUrl) as HttpWebRequest;
     }
 
-    /// <summary>
-    /// 多线程下载管理器
-    /// </summary>
-    /// <param name="sourceUrl"></param>
-    /// <param name="savePath"></param>
-    /// <param name="numOfParts"></param>
-    public MultiThreadDownloader(string sourceUrl, string savePath, int numOfParts) : this(sourceUrl, null, savePath, numOfParts)
+    /// <summary>多线程下载管理器</summary>
+    public MultiThreadDownloader(string sourceUrl, string savePath, int numOfParts)
+        : this(sourceUrl, Path.GetTempPath(), savePath, numOfParts) { }
+
+    /// <summary>多线程下载管理器</summary>
+    public MultiThreadDownloader(string sourceUrl, string savePath)
+        : this(sourceUrl, savePath, Environment.ProcessorCount * 2) { }
+
+    private async Task RunAsync(bool initial, CancellationToken token)
     {
-        TempFileDirectory = Environment.GetEnvironmentVariable("temp");
-    }
-
-    /// <summary>
-    /// 多线程下载管理器
-    /// </summary>
-    /// <param name="sourceUrl"></param>
-    /// <param name="savePath"></param>
-    public MultiThreadDownloader(string sourceUrl, string savePath) : this(sourceUrl, savePath, Environment.ProcessorCount * 2)
-    {
-        TempFileDirectory = Environment.GetEnvironmentVariable("temp");
-    }
-
-    #endregion 下载管理器
-
-    #region 事件
-
-    private void temp_DownloadPartCompleted(object sender, EventArgs e)
-    {
-        WaitOrResumeAll(PartialDownloaderList, true);
-
-        if (TotalBytesReceived == Size)
+        try
         {
+            using var transport = new HttpDownloadTransport(_url, _requestConfigure, NumberOfParts);
+            List<PartialDownloader> parts;
+            if (initial)
+            {
+                var probe = await ProbeAsync(transport, _url, token).ConfigureAwait(false);
+                lock (_sync)
+                {
+                    Size = probe.Size;
+                    _rangeAllowed = probe.RangeAllowed;
+                    _url = probe.Url;
+                    _etag = probe.ETag;
+                    _lastModified = probe.LastModified;
+                    var count = _rangeAllowed && Size > 0 ? (int)Math.Min(NumberOfParts, Math.Max(1L, Size / (25 * 1024))) : 1;
+                    if (!_rangeAllowed) NumberOfParts = 1;
+                    Directory.CreateDirectory(TempFileDirectory);
+                    for (int i = 0; i < count; i++)
+                    {
+                        long start = Size > 0 ? Size / count * i : 0;
+                        long end = Size > 0 ? (i == count - 1 ? Size - 1 : Size / count * (i + 1) - 1) : -1;
+                        PartialDownloaderList.Add(NewPart(start, end, _rangeAllowed));
+                    }
+                    parts = PartialDownloaderList.ToList();
+                }
+            }
+            else
+            {
+                lock (_sync)
+                {
+                    if (!_rangeAllowed)
+                    {
+                        foreach (var part in PartialDownloaderList.Where(part => File.Exists(part.FullPath))) File.Delete(part.FullPath);
+                        PartialDownloaderList.Clear();
+                        PartialDownloaderList.Add(NewPart(0, Size - 1, false));
+                    }
+                    else
+                    {
+                        foreach (var part in PartialDownloaderList.ToArray())
+                        {
+                            if (part.Completed || part.RemainingBytes <= 0)
+                            {
+                                continue;
+                            }
+
+                            long from = part.CurrentPosition + 1;
+                            long to = part.To;
+                            if (part.TotalBytesRead == 0)
+                            {
+                                PartialDownloaderList.Remove(part);
+                                if (File.Exists(part.FullPath)) File.Delete(part.FullPath);
+                            }
+                            else
+                                part.To = part.CurrentPosition;
+                            PartialDownloaderList.Add(NewPart(from, to, true));
+                        }
+                    }
+                    parts = PartialDownloaderList.Where(p => !p.Completed && !p.Stopped).ToList();
+                }
+            }
+            await Task.WhenAll(parts.Select(part => WorkerAsync(part, transport, token))).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            lock (_sync)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Size < 0) Size = PartialDownloaderList.Sum(p => p.TotalBytesRead);
+                if (PartialDownloaderList.Sum(p => p.TotalBytesRead) != Size)
+                    throw new EndOfStreamException("The downloaded file is incomplete.");
+                if (_merged) return;
+                _merged = true;
+            }
             UpdateProgress();
             MergeParts();
-            return;
         }
-
-        PartialDownloaderList.Sort((x, y) => (int)(y.RemainingBytes - x.RemainingBytes));
-        var rem = PartialDownloaderList[0].RemainingBytes;
-        if (rem < 50 * 1024)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            WaitOrResumeAll(PartialDownloaderList, false);
-            return;
         }
-
-        var from = PartialDownloaderList[0].CurrentPosition + rem / 2;
-        var to = PartialDownloaderList[0].To;
-        if (from > to)
+        catch (Exception ex)
         {
-            WaitOrResumeAll(PartialDownloaderList, false);
-            return;
+            lock (_sync) _cancellation?.Cancel();
+            if (DownloadFailed != null)
+                _aop.Post(_ => DownloadFailed?.Invoke(ex), null);
+            else
+                LogManager.Error(ex);
         }
-
-        PartialDownloaderList[0].To = from - 1;
-        WaitOrResumeAll(PartialDownloaderList, false);
-        var temp = new PartialDownloader(_url, TempFileDirectory, Guid.NewGuid().ToString(), from, to, true);
-        temp.DownloadPartCompleted += temp_DownloadPartCompleted;
-        temp.DownloadPartProgressChanged += temp_DownloadPartProgressChanged;
-        lock (this)
-        {
-            PartialDownloaderList.Add(temp);
-        }
-        temp.Start(_requestConfigure);
     }
 
-    private void temp_DownloadPartProgressChanged(object sender, EventArgs e)
+    private async Task WorkerAsync(PartialDownloader part, HttpDownloadTransport transport, CancellationToken token)
     {
-        UpdateProgress();
+        while (part != null)
+        {
+            try
+            {
+                await part.DownloadAsync(transport, UpdateProgress, token, Size, _etag, _lastModified).ConfigureAwait(false);
+            }
+            catch
+            {
+                lock (_sync) _cancellation.Cancel();
+                throw;
+            }
+            token.ThrowIfCancellationRequested();
+            lock (_sync)
+            {
+                part = null;
+                foreach (var candidate in PartialDownloaderList.OrderByDescending(p => p.RemainingBytes))
+                {
+                    if (candidate.TrySplit(MinimumSplitSize, out long from, out long to))
+                    {
+                        part = NewPart(from, to, true);
+                        PartialDownloaderList.Add(part);
+                        break;
+                    }
+                }
+            }
+        }
     }
+
+    private PartialDownloader NewPart(long from, long to, bool rangeAllowed) =>
+        new(_url, TempFileDirectory, Guid.NewGuid().ToString(), from, to, rangeAllowed);
 
     private void UpdateProgress()
     {
-        int pr = (int)(TotalBytesReceived * 1d / Size * 100);
-        if (TotalProgress != pr)
+        lock (_sync)
         {
-            TotalProgress = pr;
-            if (TotalProgressChanged != null)
-            {
-                _aop.Post(state => TotalProgressChanged(this, EventArgs.Empty), null);
-            }
+            if (Size < 0) return;
+            int percent = Size == 0 ? 100 : (int)(PartialDownloaderList.Sum(p => p.TotalBytesRead) * 100d / Size);
+            if (TotalProgress == percent) return;
+            TotalProgress = percent;
         }
-    }
-
-    #endregion 事件
-
-    #region 方法
-
-    private void CreateFirstPartitions()
-    {
-        Size = GetContentLength(ref _rangeAllowed, ref _url);
-        int maximumPart = (int)(Size / (25 * 1024));
-        maximumPart = maximumPart == 0 ? 1 : maximumPart;
-        if (!_rangeAllowed)
-        {
-            NumberOfParts = 1;
-        }
-        else if (NumberOfParts > maximumPart)
-        {
-            NumberOfParts = maximumPart;
-        }
-
-        for (int i = 0; i < NumberOfParts; i++)
-        {
-            var temp = CreateNew(i, NumberOfParts, Size);
-            temp.DownloadPartProgressChanged += temp_DownloadPartProgressChanged;
-            temp.DownloadPartCompleted += temp_DownloadPartCompleted;
-            lock (this)
-            {
-                PartialDownloaderList.Add(temp);
-            }
-            temp.Start(_requestConfigure);
-        }
+        _aop.Post(_ => TotalProgressChanged?.Invoke(this, EventArgs.Empty), null);
     }
 
     private void MergeParts()
     {
-        var mergeOrderedList = PartialDownloaderList.OrderBy(x => x.From);
-        var dir = new FileInfo(FilePath).DirectoryName;
-        Directory.CreateDirectory(dir);
-        using var fs = File.OpenWrite(FilePath);
-        long totalBytesWrite = 0;
-        int mergeProgress = 0;
-        foreach (var item in mergeOrderedList)
+        var directory = Path.GetDirectoryName(Path.GetFullPath(FilePath));
+        Directory.CreateDirectory(directory);
+        long written = 0;
+        int lastProgress = 0;
+        using (var output = new FileStream(FilePath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            var pdi = File.OpenRead(item.FullPath);
-            byte[] buffer = new byte[4096 * 1024];
-            int read;
-            while ((read = pdi.Read(buffer, 0, buffer.Length)) > 0)
+            foreach (var part in PartialDownloaderList.OrderBy(p => p.From))
             {
-                fs.Write(buffer, 0, read);
-                totalBytesWrite += read;
-                int temp = (int)(totalBytesWrite * 1d / Size * 100);
-                if (temp != mergeProgress && FileMergeProgressChanged != null)
+                using (var input = File.OpenRead(part.FullPath))
                 {
-                    mergeProgress = temp;
-                    _aop.Post(_ => FileMergeProgressChanged(this, temp), null);
+                    var buffer = new byte[65536];
+                    int count;
+                    while ((count = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        output.Write(buffer, 0, count);
+                        written += count;
+                        int percent = Size == 0 ? 100 : (int)(written * 100d / Size);
+                        if (percent != lastProgress)
+                        {
+                            lastProgress = percent;
+                            int progress = percent;
+                            _aop.Post(_ => FileMergeProgressChanged?.Invoke(this, progress), null);
+                        }
+                    }
                 }
             }
-            try
-            {
-                pdi.Dispose();
-                File.Delete(item.FullPath);
-            }
-            catch
-            {
-                // ignored
-            }
         }
-
-        if (FileMergedComplete != null)
-        {
-            _aop.Post(state => FileMergedComplete(state, EventArgs.Empty), this);
-        }
+        foreach (var part in PartialDownloaderList) File.Delete(part.FullPath);
+        _aop.Post(_ => FileMergedComplete?.Invoke(this, EventArgs.Empty), null);
     }
 
-    private PartialDownloader CreateNew(int order, int parts, long contentLength)
-    {
-        var division = contentLength / parts;
-        var remaining = contentLength % parts;
-        var start = division * order;
-        var end = start + division - 1;
-        end += order == parts - 1 ? remaining : 0;
-        return new PartialDownloader(_url, TempFileDirectory, Guid.NewGuid().ToString(), start, end, true);
-    }
-
-    /// <summary>
-    /// 暂停或继续
-    /// </summary>
-    /// <param name="list"></param>
-    /// <param name="wait"></param>
+    /// <summary>暂停或继续</summary>
     public static void WaitOrResumeAll(List<PartialDownloader> list, bool wait)
     {
-        for (var index = 0; index < list.Count; index++)
+        foreach (var item in list)
+            if (wait) item.Wait(); else item.ResumeAfterWait();
+    }
+
+    /// <summary>
+    /// 配置请求。支持常见请求头、代理、凭据、Cookie、重定向、解压和超时；
+    /// 其他 HttpWebRequest 专有设置不会应用于 HttpClient。
+    /// 配置在每次开始或恢复下载时执行一次。
+    /// </summary>
+    public void Configure(Action<HttpWebRequest> config) => _requestConfigure = config;
+
+    private static async Task<(long Size, bool RangeAllowed, string Url, EntityTagHeaderValue ETag, DateTimeOffset? LastModified)> ProbeAsync(HttpDownloadTransport transport, string url, CancellationToken token)
+    {
+        using (var request = transport.CreateRequest(url, true))
         {
-            if (wait)
+            request.Headers.Range = new RangeHeaderValue(0, 0);
+            using (var response = await transport.RangeClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
             {
-                list[index].Wait();
-            }
-            else
-            {
-                list[index].ResumeAfterWait();
+                var range = response.Content.Headers.ContentRange;
+                if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable && range?.Length == 0)
+                    return (0, false, response.RequestMessage.RequestUri.ToString(), null, null);
+                response.EnsureSuccessStatusCode();
+                bool supported = response.StatusCode == HttpStatusCode.PartialContent &&
+                    range?.From == 0 && range.To == 0 && range.Length.HasValue && response.Content.Headers.ContentEncoding.All(encoding => encoding.Equals("identity", StringComparison.OrdinalIgnoreCase));
+                if (response.StatusCode == HttpStatusCode.PartialContent && !supported)
+                    throw new IOException("The server returned an invalid range probe response.");
+                return (supported ? range.Length.Value :
+                        response.Content.Headers.ContentEncoding.Count > 0 ? -1 : response.Content.Headers.ContentLength ?? -1,
+                    supported, response.RequestMessage.RequestUri.ToString(),
+                    response.Headers.ETag is {IsWeak: false} ? response.Headers.ETag : null,
+                    response.Content.Headers.LastModified);
             }
         }
     }
 
-    /// <summary>
-    /// 配置请求头
-    /// </summary>
-    /// <param name="config"></param>
-    public void Configure(Action<HttpWebRequest> config)
-    {
-        _requestConfigure = config;
-    }
-
-    /// <summary>
-    /// 获取内容长度
-    /// </summary>
-    /// <param name="rangeAllowed"></param>
-    /// <param name="redirectedUrl"></param>
-    /// <returns></returns>
+    /// <summary>获取内容长度</summary>
     public long GetContentLength(ref bool rangeAllowed, ref string redirectedUrl)
     {
-        _request.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/80.0.3987.122 Safari/537.36";
-        _request.ServicePoint.ConnectionLimit = 4;
-        _requestConfigure(_request);
-        using var resp = _request.GetResponse() as HttpWebResponse;
-        redirectedUrl = resp.ResponseUri.OriginalString;
-        var ctl = resp.ContentLength;
-        rangeAllowed = resp.Headers.AllKeys.Select((v, i) => new
+        using (var transport = new HttpDownloadTransport(_url, _requestConfigure, NumberOfParts))
         {
-            HeaderName = v,
-            HeaderValue = resp.Headers[i]
-        }).Any(k => k.HeaderName.ToLower().Contains("range") && k.HeaderValue.ToLower().Contains("byte"));
-        _request.Abort();
-        return ctl;
+            var result = ProbeAsync(transport, _url, CancellationToken.None).GetAwaiter().GetResult();
+            rangeAllowed = result.RangeAllowed;
+            redirectedUrl = result.Url;
+            return result.Size;
+        }
     }
 
-    #endregion 方法
-
-    #region 公共方法
-
-    /// <summary>
-    /// 暂停下载
-    /// </summary>
+    /// <summary>暂停下载</summary>
     public void Pause()
     {
-        lock (this)
+        lock (_sync)
         {
-            foreach (var t in PartialDownloaderList.Where(t => !t.Completed))
-            {
-                t.Stop();
-            }
+            if (!_started || _merged) return;
+            _paused = true;
+            _pauseVersion++;
+            _resumePending = false;
+            _cancellation.Cancel();
         }
-
-        Thread.Sleep(200);
     }
 
-    /// <summary>
-    /// 开始下载
-    /// </summary>
+    /// <summary>开始下载</summary>
     public void Start()
     {
-        Task th = new Task(CreateFirstPartitions);
-        th.Start();
-    }
-
-    /// <summary>
-    /// 唤醒下载
-    /// </summary>
-    public void Resume()
-    {
-        int count = PartialDownloaderList.Count;
-        for (int i = 0; i < count; i++)
+        lock (_sync)
         {
-            if (PartialDownloaderList[i].Stopped)
-            {
-                var from = PartialDownloaderList[i].CurrentPosition + 1;
-                var to = PartialDownloaderList[i].To;
-                if (from > to)
-                {
-                    continue;
-                }
-
-                var temp = new PartialDownloader(_url, TempFileDirectory, Guid.NewGuid().ToString(), from, to, _rangeAllowed);
-                temp.DownloadPartProgressChanged += temp_DownloadPartProgressChanged;
-                temp.DownloadPartCompleted += temp_DownloadPartCompleted;
-                lock (this)
-                {
-                    PartialDownloaderList.Add(temp);
-                }
-                PartialDownloaderList[i].To = PartialDownloaderList[i].CurrentPosition;
-                temp.Start(_requestConfigure);
-            }
+            if (_started) throw new InvalidOperationException("The download has already started.");
+            if (NumberOfParts < 1) throw new ArgumentOutOfRangeException(nameof(NumberOfParts));
+            if (string.IsNullOrEmpty(TempFileDirectory)) TempFileDirectory = Path.GetTempPath();
+            _started = true;
+            _cancellation = new CancellationTokenSource();
+            _run = Task.Run(() => RunAsync(true, _cancellation.Token));
         }
     }
 
-    #endregion 公共方法
+    /// <summary>唤醒下载</summary>
+    public void Resume()
+    {
+        lock (_sync)
+        {
+            if (!_paused || _resumePending || _merged) return;
+            _resumePending = true;
+            _ = ResumeAsync(_run, _pauseVersion);
+        }
+    }
+
+    private async Task ResumeAsync(Task previous, long pauseVersion)
+    {
+        await previous.ConfigureAwait(false);
+        lock (_sync)
+        {
+            if (pauseVersion != _pauseVersion) return;
+            _resumePending = false;
+            if (!_paused || _merged) return;
+            _paused = false;
+            _cancellation.Dispose();
+            _cancellation = new CancellationTokenSource();
+            bool initial = PartialDownloaderList.Count == 0;
+            _run = Task.Run(() => RunAsync(initial, _cancellation.Token));
+        }
+    }
 }
