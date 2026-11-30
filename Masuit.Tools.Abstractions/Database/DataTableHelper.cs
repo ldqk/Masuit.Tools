@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Data;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 
 namespace Masuit.Tools.Database
@@ -66,10 +67,11 @@ namespace Masuit.Tools.Database
         /// <typeparam name="T">集合项类型</typeparam>
         /// <param name="list">集合</param>
         /// <param name="tableName">表名</param>
+        /// <param name="headerSelector">用于选择列名的函数</param>
         /// <returns>数据集(表)</returns>
-        public static DataTable ToDataTable<T>(this IEnumerable<T> list, string tableName = null)
+        public static DataTable ToDataTable<T>(this IEnumerable<T> list, string tableName = null,Func<PropertyInfo, string> headerSelector = null)
         {
-            return ToDataTable(list.ToList(), tableName);
+            return ToDataTable(list.ToList(), tableName, headerSelector);
         }
 
         /// <summary>
@@ -78,8 +80,9 @@ namespace Masuit.Tools.Database
         /// <typeparam name="T">集合项类型</typeparam>
         /// <param name="list">集合</param>
         /// <param name="tableName">表名</param>
+        /// <param name="headerSelector">用于选择列名的函数</param>
         /// <returns>数据集(表)</returns>
-        public static DataTable ToDataTable<T>(this IList<T> list, string tableName = null)
+        public static DataTable ToDataTable<T>(this IList<T> list, string tableName = null,Func<PropertyInfo, string> headerSelector = null)
         {
             var result = new DataTable(tableName);
             if (list.Count == 0)
@@ -90,7 +93,7 @@ namespace Masuit.Tools.Database
                     if (underlyingType != null)
                     {
                         // 如果该类型具有可为空性
-                        var column = new DataColumn(property.Name, underlyingType);
+                        var column = new DataColumn(headerSelector?.Invoke(property) ?? property.Name, underlyingType);
                         column.AllowDBNull = true;
                         // 添加表头列，列名为属性名
                         result.Columns.Add(column);
@@ -98,7 +101,7 @@ namespace Masuit.Tools.Database
                     else
                     {
                         // 没有可为空性
-                        var column = new DataColumn(property.Name, property.PropertyType);
+                        var column = new DataColumn(headerSelector?.Invoke(property) ?? property.Name, property.PropertyType);
                         // 添加表头列，列名为属性名
                         result.Columns.Add(column);
                     }
