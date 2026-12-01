@@ -47,6 +47,60 @@ public class ExcelExtensionTests
         Assert.Equal("0.00", worksheet.Cell("B2").Style.NumberFormat.Format);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ToExcel_UriValues_ExportsClickableLinks(bool dataTable, bool mergeCells)
+    {
+        var uri = new Uri("http://example.com");
+        var relativeUri = new Uri("documents/report.xlsx", UriKind.Relative);
+        const string urlText = "https://example.org/";
+        var table = new DataTable();
+        table.Columns.Add("Uri", typeof(Uri));
+        table.Columns.Add("Text", typeof(string));
+        table.Rows.Add(uri, urlText);
+        table.Rows.Add(relativeUri, "plain text");
+        table.Rows.Add(DBNull.Value, "");
+        var rows = new[]
+        {
+            new LinkRow { Uri = uri, Text = urlText },
+            new LinkRow { Uri = relativeUri, Text = "plain text" },
+            new LinkRow()
+        };
+
+        using var stream = dataTable ? table.ToExcel(mergeCells: mergeCells) : rows.ToExcel(mergeCells: mergeCells);
+        using var workbook = new XLWorkbook(stream);
+        var sheet = workbook.Worksheet("Sheet1");
+
+        Assert.Equal(uri.ToString(), sheet.Cell("A2").GetString());
+        Assert.Equal(uri, sheet.Cell("A2").GetHyperlink().ExternalAddress);
+        Assert.Equal(relativeUri.ToString(), sheet.Cell("A3").GetString());
+        Assert.Equal(relativeUri, sheet.Cell("A3").GetHyperlink().ExternalAddress);
+        Assert.Equal("", sheet.Cell("A4").GetString());
+        Assert.False(sheet.Cell("A4").HasHyperlink);
+        Assert.Equal(urlText, sheet.Cell("B2").GetString());
+        Assert.False(sheet.Cell("B2").HasHyperlink);
+    }
+
+    [Fact]
+    public void FillWorksheet_UriValue_ExportsClickableLinkAtOffset()
+    {
+        var uri = new Uri("https://example.com/path?query=value");
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.AddWorksheet("Links");
+        sheet.FillWorksheet(new[] { new LinkRow { Uri = uri } }, startRow: 3, startColumn: 2);
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        stream.Position = 0;
+        using var exported = new XLWorkbook(stream);
+
+        var cell = exported.Worksheet("Links").Cell("B4");
+        Assert.Equal(uri.ToString(), cell.GetString());
+        Assert.Equal(uri, cell.GetHyperlink().ExternalAddress);
+    }
+
     [Fact]
     public void ToExcel_MergeCells_MergesAdjacentEqualNonEmptyValues()
     {
@@ -257,5 +311,12 @@ public class ExcelExtensionTests
     {
         [Description("Display name")]
         public string Name { get; set; } = string.Empty;
+    }
+
+    private sealed class LinkRow
+    {
+        public Uri? Uri { get; set; }
+
+        public string Text { get; set; } = string.Empty;
     }
 }

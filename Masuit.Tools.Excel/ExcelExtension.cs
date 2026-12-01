@@ -542,6 +542,11 @@ public static class ExcelExtension
             byte or sbyte or short or ushort or int or uint or long or ulong or float or double or decimal => Convert.ToDouble(value, CultureInfo.InvariantCulture),
             _ => Convert.ToString(value, CultureInfo.CurrentCulture)
         };
+
+        if (value is Uri uri)
+        {
+            cell.SetHyperlink(new XLHyperlink(uri));
+        }
     }
 
     private static bool IsPictureType(Type type)

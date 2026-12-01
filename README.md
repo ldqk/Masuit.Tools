@@ -1290,6 +1290,7 @@ var stream=list.ToExcel(null, null, false,
 4. 集合直接导出默认使用属性名作为列名；可通过 `headerSelector` 指定表头，例如读取属性上的 `Description` 标记。使用 `ToDataTable` 转换时也可指定 `headerSelector`。
 5. 具体的强类型，若属性被打上ExcelIgnore或EpplusIgnore标记，则该属性不会被导出；若需要设置字段的格式化输出，可以使用ExcelColumn属性进行标记，也可以通过参数传入一个字典来设置列的格式化输出；
 6. ToExcel方法支持DataTable、List `<DataTable>`、Dictionary<string, DataTable>类型的直接调用
+7. 集合属性或 DataTable 单元格中的 `Uri` 值会导出为可点击的超链接，显示文本为 URI；普通字符串仍按文本导出。
 
 ### 39.EFCore实用扩展
 
