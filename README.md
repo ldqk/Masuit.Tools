@@ -1262,6 +1262,8 @@ var tree=list.ToTree();//集合元素继承自ITreeEntity<T,TKey>或ITreeEntity<
 var tree=list.ToTree(c => c.Id, c => c.Pid);//集合元素继承自ITreeParent<T>, ITreeChildren<T>的集合转换成树形结构
 var tree=list.ToTreeGeneral(c => c.Id, c => c.Pid);//一般的集合转换成树形结构
 ```
+`ToTree` 使用默认根值时，父节点不在集合中的节点会作为根节点保留；指定非默认根值时只选择父 ID 等于该值的节点。
+
 ![Tree结构性能跑分](https://foruda.gitee.com/images/1715417742882952476/d429d7c3_1534928.png "屏幕截图")
 
 ### 38.简单的Excel导出

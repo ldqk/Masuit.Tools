@@ -9,6 +9,158 @@ namespace Masuit.Tools.Abstractions.Test.Tree;
 public class TreeTest
 {
     [Fact]
+    public void ToTree_PromotesNodesWithMissingParentsAndKeepsDescendants()
+    {
+        List<MyClass> list = new()
+        {
+            new() { Id = 233, ParentId = 231 },
+            new() { Id = 227, ParentId = 225 },
+            new() { Id = 225, ParentId = 181 },
+            new() { Id = 185, ParentId = 179 },
+            new() { Id = 5 },
+            new() { Id = 27 }
+        };
+        list[2].Parent = new MyClass { Id = 181 };
+
+        var tree = list.ToTree();
+
+        Assert.Equal(new[] { 233, 225, 185, 5, 27 }, tree.Select(x => x.Id));
+        var parent = tree.Single(x => x.Id == 225);
+        Assert.Null(parent.Parent);
+        Assert.Same(list[1], Assert.Single(parent.Children));
+        Assert.Same(parent, list[1].Parent);
+        Assert.Equal(list.Count, tree.Flatten().Count());
+    }
+
+    [Fact]
+    public void ToTree_WithExplicitRootValue_DoesNotPromoteOtherOrphans()
+    {
+        List<MyClass> list = new()
+        {
+            new() { Id = 1, ParentId = 10 },
+            new() { Id = 2, ParentId = 1 },
+            new() { Id = 3, ParentId = 20 }
+        };
+
+        var tree = list.ToTree<MyClass, int>(10);
+
+        Assert.Same(list[0], Assert.Single(tree));
+        Assert.Same(list[1], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
+    public void ToTree_NullableParent_DoesNotAttachNullToZeroId()
+    {
+        List<MyClass> list = new()
+        {
+            new() { Id = 0 },
+            new() { Id = 1, ParentId = 0 },
+            new() { Id = 2 }
+        };
+
+        var tree = list.ToTree();
+
+        Assert.Equal(new[] { 0, 2 }, tree.Select(x => x.Id));
+        Assert.Same(list[1], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
+    public void ToTree_WithZeroRootValue_DoesNotAttachRootToItself()
+    {
+        List<MyClass> list = new()
+        {
+            new() { Id = 0, ParentId = 0 },
+            new() { Id = 1, ParentId = 0 }
+        };
+
+        var tree = list.ToTree<MyClass, int>(0);
+
+        Assert.Equal(2, tree.Count);
+        Assert.All(tree, node => Assert.Empty(node.Children));
+    }
+
+    [Fact]
+    public void ToTree_StringIds_PromotesMissingParents()
+    {
+        List<MyClass2> list = new()
+        {
+            new() { Id = "child", ParentId = "parent" },
+            new() { Id = "parent", ParentId = "missing" },
+            new() { Id = "root", ParentId = "" }
+        };
+        list[1].Parent = new MyClass2 { Id = "missing" };
+
+        var tree = list.ToTree();
+
+        Assert.Equal(new[] { "parent", "root" }, tree.Select(x => x.Id));
+        Assert.Null(tree[0].Parent);
+        Assert.Same(list[0], Assert.Single(tree[0].Children));
+        Assert.Same(tree[0], list[0].Parent);
+    }
+
+    [Fact]
+    public void ToTree_StringIds_WithExplicitRootValue_DoesNotPromoteOtherOrphans()
+    {
+        List<MyClass2> list = new()
+        {
+            new() { Id = "root", ParentId = "selected" },
+            new() { Id = "child", ParentId = "root" },
+            new() { Id = "other", ParentId = "missing" }
+        };
+
+        var tree = list.ToTree("selected");
+
+        Assert.Same(list[0], Assert.Single(tree));
+        Assert.Same(list[1], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
+    public void ToTree_WithSelectors_PromotesMissingParents()
+    {
+        List<MyClass> list = new()
+        {
+            new() { Id = 2, ParentId = 1 },
+            new() { Id = 1, ParentId = 99 }
+        };
+
+        var tree = list.ToTree(x => x.Id, x => x.ParentId);
+
+        Assert.Same(list[1], Assert.Single(tree));
+        Assert.Same(list[0], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
+    public void ToTree_WithNonNullableSelectors_PromotesMissingParents()
+    {
+        List<NonNullableTreeNode> list = new()
+        {
+            new() { Id = 2, ParentId = 1 },
+            new() { Id = 1, ParentId = 99 }
+        };
+
+        var tree = list.ToTree(x => x.Id, x => x.ParentId);
+
+        Assert.Same(list[1], Assert.Single(tree));
+        Assert.Same(list[0], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
+    public void ToTree_WithNonNullableSelectors_RespectsExplicitRootValue()
+    {
+        List<NonNullableTreeNode> list = new()
+        {
+            new() { Id = 1, ParentId = 10 },
+            new() { Id = 2, ParentId = 1 },
+            new() { Id = 3, ParentId = 20 }
+        };
+
+        var tree = list.ToTree(x => x.Id, x => x.ParentId, 10);
+
+        Assert.Same(list[0], Assert.Single(tree));
+        Assert.Same(list[1], Assert.Single(tree[0].Children));
+    }
+
+    [Fact]
     public void Can_BuildTree()
     {
         // arrange
@@ -241,4 +393,12 @@ internal record MyClass3
     public long Id { get; set; }
 
     public long ParentId { get; set; }
+}
+
+internal class NonNullableTreeNode : ITreeParent<NonNullableTreeNode>, ITreeChildren<NonNullableTreeNode>
+{
+    public int Id { get; set; }
+    public int ParentId { get; set; }
+    public NonNullableTreeNode Parent { get; set; }
+    public ICollection<NonNullableTreeNode> Children { get; set; }
 }

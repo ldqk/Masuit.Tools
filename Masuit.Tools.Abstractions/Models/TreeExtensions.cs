@@ -142,7 +142,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；默认值时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T>(this IEnumerable<T> source, Expression<Func<T, string>> idSelector, Expression<Func<T, string>> pidSelector, string topValue = null) where T : ITreeParent<T>, ITreeChildren<T> => ToTree<T, string>(source, idSelector, pidSelector, topValue);
 
@@ -153,7 +153,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；默认值时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T>(this IEnumerable<T> source, Expression<Func<T, int>> idSelector, Expression<Func<T, int>> pidSelector, int topValue = 0) where T : ITreeParent<T>, ITreeChildren<T> => ToTree<T, int>(source, idSelector, pidSelector, topValue);
 
@@ -164,7 +164,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；默认值时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T>(this IEnumerable<T> source, Expression<Func<T, long>> idSelector, Expression<Func<T, long>> pidSelector, long topValue = 0) where T : ITreeParent<T>, ITreeChildren<T> => ToTree<T, long>(source, idSelector, pidSelector, topValue);
 
@@ -175,7 +175,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；默认值时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T>(this IEnumerable<T> source, Expression<Func<T, Guid>> idSelector, Expression<Func<T, Guid>> pidSelector, Guid topValue = default) where T : ITreeParent<T>, ITreeChildren<T> => ToTree<T, Guid>(source, idSelector, pidSelector, topValue);
 
@@ -187,7 +187,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；默认值时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T, TKey>(this IEnumerable<T> source, Expression<Func<T, TKey>> idSelector, Expression<Func<T, TKey>> pidSelector, TKey topValue = default) where T : ITreeParent<T>, ITreeChildren<T> where TKey : IComparable => idSelector.Body.ToString() != pidSelector.Body.ToString() ? BuildTree(source.Enumerable2NonNullList(), idSelector.Compile(), pidSelector.Compile(), topValue).ToList() : throw new ArgumentException("idSelector和pidSelector不应该为同一字段！");
 
@@ -205,7 +205,7 @@ public static class TreeExtensions
     /// <typeparam name="T"></typeparam>
     /// <typeparam name="TKey"></typeparam>
     /// <param name="source"></param>
-    /// <param name="topValue"></param>
+    /// <param name="topValue">根对象parentId的值；为空时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T, TKey>(this IEnumerable<T> source, TKey? topValue = null) where T : class, ITreeEntity<T, TKey> where TKey : struct, IComparable => BuildTree(source.Enumerable2NonNullList(), topValue).ToList();
 
@@ -217,7 +217,7 @@ public static class TreeExtensions
     /// <param name="source"></param>
     /// <param name="idSelector"></param>
     /// <param name="pidSelector"></param>
-    /// <param name="topValue">根对象parentId的值</param>
+    /// <param name="topValue">根对象parentId的值；为空时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T, TKey>(this IEnumerable<T> source, Expression<Func<T, TKey>> idSelector, Expression<Func<T, TKey?>> pidSelector, TKey? topValue = null) where T : ITreeChildren<T> where TKey : struct => idSelector.Body.ToString() != pidSelector.Body.ToString() ? BuildTree(source.Enumerable2NonNullList(), idSelector.Compile(), pidSelector.Compile(), topValue).ToList() : throw new ArgumentException("idSelector和pidSelector不应该为同一字段！");
 
@@ -238,8 +238,13 @@ public static class TreeExtensions
         }
 
         // 找到根节点，即没有父节点的节点
-        foreach (var root in list.Where(x => Equals(pidSelector(x), topValue)))
+        foreach (var root in list.Where(x => Equals(pidSelector(x), topValue) ||
+                     (Equals(topValue, default(TKey)) && !Equals(pidSelector(x), default(TKey)) && !childrenLookup.ContainsKey(pidSelector(x)))))
         {
+            if (!Equals(pidSelector(root), topValue) && root is ITreeParent<T> orphan)
+            {
+                orphan.Parent = default;
+            }
             // 为根节点和所有子节点设置Children属性
             // 使用队列来模拟递归过程
             var queue = new Queue<T>();
@@ -330,14 +335,19 @@ public static class TreeExtensions
         }
 
         // 构建树结构
-        foreach (var item in list.Where(item => !Equals(pidSelector(item), default(TKey)) && childrenLookup.ContainsKey(pidSelector(item) ?? default)))
+        foreach (var item in list.Where(item => pidSelector(item).HasValue && !Equals(pidSelector(item), topValue) && childrenLookup.ContainsKey(pidSelector(item).Value)))
         {
-            childrenLookup[pidSelector(item) ?? default].Add(item);
+            childrenLookup[pidSelector(item).Value].Add(item);
         }
 
         // 找到根节点，即没有父节点的节点
-        foreach (var root in list.Where(x => Equals(pidSelector(x), topValue)))
+        foreach (var root in list.Where(x => Equals(pidSelector(x), topValue) ||
+                     (!topValue.HasValue && pidSelector(x).HasValue && !childrenLookup.ContainsKey(pidSelector(x).Value))))
         {
+            if (!Equals(pidSelector(root), topValue) && root is ITreeParent<T> orphan)
+            {
+                orphan.Parent = default;
+            }
             // 为根节点和所有子节点设置Children属性
             // 使用队列来模拟递归过程
             var queue = new Queue<T>();
@@ -703,7 +713,7 @@ public static class TreeExtensionString
     /// </summary>
     /// <typeparam name="T"></typeparam>
     /// <param name="source"></param>
-    /// <param name="topValue"></param>
+    /// <param name="topValue">根对象parentId的值；为空时，父节点不在集合中的节点也作为根节点</param>
     /// <returns></returns>
     public static List<T> ToTree<T>(this IEnumerable<T> source, string topValue) where T : class, ITreeEntity<T> => TreeExtensions.BuildTree(source.Enumerable2NonNullList(), topValue).ToList();
 
@@ -712,8 +722,22 @@ public static class TreeExtensionString
     /// </summary>
     /// <typeparam name="T"></typeparam>
     /// <param name="source"></param>
-    /// <returns></returns>
-    public static List<T> ToTree<T>(this IEnumerable<T> source) where T : class, ITreeEntity<T> => source.Enumerable2NonNullList().Where(t => string.IsNullOrEmpty(t.ParentId)).SelectMany(parent => TreeExtensions.BuildTree(source, parent)).ToList();
+    /// <returns>父节点为空或不在集合中的节点，以及它们的子节点</returns>
+    public static List<T> ToTree<T>(this IEnumerable<T> source) where T : class, ITreeEntity<T>
+    {
+        var list = source.Enumerable2NonNullList();
+        var ids = new HashSet<string>(list.Select(t => t.Id));
+        var roots = list.Where(t => string.IsNullOrEmpty(t.ParentId) || !ids.Contains(t.ParentId)).ToList();
+        foreach (var root in roots.Where(t => !string.IsNullOrEmpty(t.ParentId)))
+        {
+            if (root is ITreeParent<T> orphan)
+            {
+                orphan.Parent = default;
+            }
+        }
+
+        return roots.SelectMany(parent => TreeExtensions.BuildTree(list, parent)).ToList();
+    }
 }
 
 internal static class TreeExtensionCommon
