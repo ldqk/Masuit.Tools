@@ -217,6 +217,31 @@ string s = html.HtmlSanitizerStandard();// 清理后：<div><span><a href="/user
 string s = html.HtmlSanitizerCustom(); // 自定义清理
 ```
 
+对 JSON 中的字符串属性，也可以在反序列化时自动净化 HTML：
+
+```csharp
+using Masuit.Tools.Html;
+
+public class Article
+{
+    [HtmlSanitize]
+    public string Content { get; set; }
+}
+
+// System.Text.Json 直接识别特性。
+var article = System.Text.Json.JsonSerializer.Deserialize<Article>(json);
+
+// Newtonsoft.Json 需要配置契约解析器。
+var settings = new Newtonsoft.Json.JsonSerializerSettings
+{
+    ContractResolver = new HtmlSanitizeContractResolver(),
+    DateParseHandling = Newtonsoft.Json.DateParseHandling.None
+};
+var article2 = Newtonsoft.Json.JsonConvert.DeserializeObject<Article>(json, settings);
+```
+
+该特性仅适用于字符串属性；`null` 保持不变，序列化时不会净化。Newtonsoft.Json 须设置 `DateParseHandling.None`，防止日期格式的字符串在净化前被转换；该设置也会影响其他未指定类型的日期值。其契约解析器不能与其他契约解析器同时配置，也不能与同一属性上的其他 Newtonsoft.Json 转换器同时使用。
+
 ### 4.整理Windows系统的内存：
 
 类似于各大系统优化软件的加速球功能
