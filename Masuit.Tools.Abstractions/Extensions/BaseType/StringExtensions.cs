@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Net;
-using System.Net.Sockets;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -419,12 +418,14 @@ namespace Masuit.Tools
         /// <param name="s">源字符串</param>
         /// <param name="isMatch">是否匹配成功，若返回true，则会得到一个Match对象，否则为null</param>
         /// <returns>匹配对象</returns>
+        /// <remarks>此方法只检查本次 DNS 解析结果；发起网络请求时仍需固定目标 IP，以防止 DNS 重绑定。</remarks>
         public static Uri MatchUrl(this string s, out bool isMatch)
         {
             try
             {
                 var uri = new Uri(s);
-                isMatch = Dns.GetHostAddresses(uri.Host).Any(ip => !ip.IsPrivateIP());
+                var addresses = Dns.GetHostAddresses(uri.Host);
+                isMatch = addresses.Length > 0 && addresses.All(ip => !ip.IsPrivateIP());
                 return uri;
             }
             catch
@@ -678,20 +679,17 @@ namespace Masuit.Tools
         /// </summary>
         /// <param name="uri"></param>
         /// <returns></returns>
+        /// <remarks>此方法只检查本次 DNS 解析结果；发起网络请求时仍需固定目标 IP，以防止 DNS 重绑定。</remarks>
         public static bool IsExternalAddress(this Uri uri)
         {
             switch (uri.HostNameType)
             {
                 case UriHostNameType.Dns:
-                    var ipHostEntry = Dns.GetHostEntry(uri.DnsSafeHost);
-                    if (ipHostEntry.AddressList.Where(ipAddress => ipAddress.AddressFamily == AddressFamily.InterNetwork).Any(ipAddress => !ipAddress.IsPrivateIP()))
-                    {
-                        return true;
-                    }
-
-                    break;
+                    var addresses = Dns.GetHostAddresses(uri.DnsSafeHost);
+                    return addresses.Length > 0 && addresses.All(ipAddress => !ipAddress.IsPrivateIP());
 
                 case UriHostNameType.IPv4:
+                case UriHostNameType.IPv6:
                     return !IPAddress.Parse(uri.DnsSafeHost).IsPrivateIP();
             }
 
@@ -703,6 +701,7 @@ namespace Masuit.Tools
         /// </summary>
         /// <param name="url"></param>
         /// <returns></returns>
+        /// <remarks>此方法只检查本次 DNS 解析结果；发起网络请求时仍需固定目标 IP，以防止 DNS 重绑定。</remarks>
         public static bool IsExternalAddress(this string url)
         {
             var uri = new Uri(url);

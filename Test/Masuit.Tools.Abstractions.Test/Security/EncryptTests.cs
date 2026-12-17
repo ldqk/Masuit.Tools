@@ -187,11 +187,9 @@ namespace Masuit.Tools.Abstractions.Test.Security
         }
 
         [Theory]
-        [InlineData(false, 0)]
-        [InlineData(false, 100000)]
-        [InlineData(true, 0)]
-        [InlineData(true, 100000)]
-        public void Rc2FileEncryption_ShouldRoundTrip(bool useCustomKey, int length)
+        [InlineData(0)]
+        [InlineData(100000)]
+        public void Rc2FileEncryption_ShouldRoundTrip(int length)
         {
             string path = Path.GetTempFileName();
             string original = new string('中', length);
@@ -200,16 +198,8 @@ namespace Masuit.Tools.Abstractions.Test.Security
 
             try
             {
-                if (useCustomKey)
-                {
-                    original.EncryptToFile(path, iv, key);
-                    Assert.Equal(original, path.DecryptFromFile(iv, key));
-                }
-                else
-                {
-                    original.EncryptToFile(path);
-                    Assert.Equal(original, path.DecryptFromFile());
-                }
+                original.EncryptToFile(path, iv, key);
+                Assert.Equal(original, path.DecryptFromFile(iv, key));
             }
             finally
             {
@@ -217,10 +207,8 @@ namespace Masuit.Tools.Abstractions.Test.Security
             }
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Rc2FileDecryption_TruncatedCiphertext_ShouldThrow(bool useCustomKey)
+        [Fact]
+        public void Rc2FileDecryption_TruncatedCiphertext_ShouldThrow()
         {
             string path = Path.GetTempFileName();
             byte[] key = Encoding.ASCII.GetBytes("0123456789abcdef");
@@ -228,28 +216,14 @@ namespace Masuit.Tools.Abstractions.Test.Security
 
             try
             {
-                if (useCustomKey)
-                {
-                    TestString.EncryptToFile(path, iv, key);
-                }
-                else
-                {
-                    TestString.EncryptToFile(path);
-                }
+                TestString.EncryptToFile(path, iv, key);
 
                 using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
                 {
                     file.SetLength(file.Length - 1);
                 }
 
-                if (useCustomKey)
-                {
-                    Assert.ThrowsAny<CryptographicException>(() => path.DecryptFromFile(iv, key));
-                }
-                else
-                {
-                    Assert.ThrowsAny<CryptographicException>(() => path.DecryptFromFile());
-                }
+                Assert.ThrowsAny<CryptographicException>(() => path.DecryptFromFile(iv, key));
             }
             finally
             {
@@ -257,10 +231,8 @@ namespace Masuit.Tools.Abstractions.Test.Security
             }
         }
 
-        [Theory]
-        [InlineData(false)]
-        [InlineData(true)]
-        public void Rc2IndexedFileDecryption_TruncatedFile_ShouldThrow(bool useCustomKey)
+        [Fact]
+        public void Rc2IndexedFileDecryption_TruncatedFile_ShouldThrow()
         {
             string path = Path.GetTempFileName();
             byte[] key = Encoding.ASCII.GetBytes("0123456789abcdef");
@@ -270,17 +242,40 @@ namespace Masuit.Tools.Abstractions.Test.Security
             {
                 File.WriteAllBytes(path, new byte[5]);
 
-                if (useCustomKey)
-                {
-                    Assert.Throws<EndOfStreamException>(() => path.DecryptFromFile(1, iv, key));
-                }
-                else
-                {
-                    Assert.Throws<EndOfStreamException>(() => path.DecryptFromFile(1));
-                }
+                Assert.Throws<EndOfStreamException>(() => path.DecryptFromFile(1, iv, key));
             }
             finally
             {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Rc2KeylessFileMethods_RequireCallerManagedKeys()
+        {
+            "x".SetKey();
+            "x".SetIV();
+            Assert.Throws<InvalidOperationException>(() => TestString.EncryptToFile("ignored"));
+            Assert.Throws<InvalidOperationException>(() => "value".EncryptToFile("ignored", 1));
+            Assert.Throws<InvalidOperationException>(() => "ignored".DecryptFromFile());
+            Assert.Throws<InvalidOperationException>(() => "ignored".DecryptFromFile(1));
+            Assert.False("value".EncryptToFile("ignored", 0));
+            Assert.Equal("", "ignored".DecryptFromFile(0));
+
+            string path = Path.GetTempFileName();
+            byte[] key = Encoding.ASCII.GetBytes("0123456789abcdef");
+            byte[] iv = Encoding.ASCII.GetBytes("12345678");
+            try
+            {
+                Encoding.ASCII.GetString(key).SetKey();
+                Encoding.ASCII.GetString(iv).SetIV();
+                TestString.EncryptToFile(path);
+                Assert.Equal(TestString, path.DecryptFromFile());
+            }
+            finally
+            {
+                "x".SetKey();
+                "x".SetIV();
                 File.Delete(path);
             }
         }

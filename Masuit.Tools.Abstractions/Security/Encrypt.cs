@@ -1185,36 +1185,6 @@ public static class RC2Crypt
 
     private static void InitializeComponent()
     {
-        _key = new byte[]
-        {
-            106,
-            51,
-            25,
-            141,
-            157,
-            142,
-            23,
-            111,
-            234,
-            159,
-            187,
-            154,
-            215,
-            34,
-            37,
-            204
-        };
-        _iv = new byte[]
-        {
-            135,
-            186,
-            133,
-            136,
-            184,
-            149,
-            153,
-            144
-        };
         _asciiEncoding = new ASCIIEncoding();
         _textConverter = new UnicodeEncoding();
         _rc2Csp = RC2.Create();
@@ -1231,60 +1201,44 @@ public static class RC2Crypt
     /// <param name="filePath">要写入的文件</param>
     /// <param name="dataIndex">写入第几块，取值为1--10</param>
     /// <returns>是否操作成功</returns>
+    /// <exception cref="InvalidOperationException">未配置调用方管理的密钥和初始化向量。</exception>
     public static bool EncryptToFile(this string toEncryptText, string filePath, int dataIndex)
     {
-        var r = false;
         if (dataIndex is > 10 or < 1)
         {
-            return r;
+            return false;
         }
 
-        //打开要写入的文件，主要是为了保持原文件的内容不丢失
+        EnsureKeyAndIv();
         var tmpFileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.None, 1024, true);
         var index = new byte[10261];
-
-        //将读取的内容写到byte数组
         ReadExactly(tmpFileStream, index, 0, index.Length);
         tmpFileStream.Close();
 
-        //定义基本的加密转换运算
         using var encryptor = _rc2Csp.CreateEncryptor(_key, _iv);
         using var msEncrypt = new PooledMemoryStream();
-
-        //在此加密转换流中，加密将从csEncrypt，加密后，结果在msEncrypt流中。
         using var csEncrypt = new CryptoStream(msEncrypt, encryptor, CryptoStreamMode.Write);
-
-        //将要加密的文本转换成UTF-16 编码，保存在tmp数组。
         var tmp = _textConverter.GetBytes(toEncryptText);
-
-        //将tmp输入csEncrypt,将通过Encryptor来加密。
         csEncrypt.Write(tmp, 0, tmp.Length);
-
-        //输出到msEnctypt
         csEncrypt.FlushFinalBlock();
-
-        //将流转成byte[]
         var encrypted = msEncrypt.ToArray();
         if (encrypted.Length > 1024)
+        {
             return false;
+        }
 
-        //得到加密后数据的大小，将结果存在指定的位置。
         index[dataIndex * 2 - 1] = Convert.ToByte(Convert.ToString(encrypted.Length / 128));
         index[dataIndex * 2] = Convert.ToByte(Convert.ToString(encrypted.Length % 128));
-
-        //将加密后的结果写入index（覆盖）
         for (var i = 0; i < encrypted.Length; i++)
+        {
             index[1024 * (dataIndex - 1) + 21 + i] = encrypted[i];
+        }
 
-        //建立文件流
         tmpFileStream = new FileStream(filePath, FileMode.Truncate, FileAccess.Write, FileShare.None, 1024, true);
-
-        //写文件
         tmpFileStream.Write(index, 0, 10261);
         tmpFileStream.Flush();
-        r = true;
         tmpFileStream.Close();
-        return r;
+        return true;
     }
 
     #endregion 将文本数据加密后写入一个文件
@@ -1297,6 +1251,7 @@ public static class RC2Crypt
     /// <param name="filePath">要解密的文件</param>
     /// <param name="dataIndex">要从哪一个块中解密</param>
     /// <returns>解密后的文本</returns>
+    /// <exception cref="InvalidOperationException">未配置调用方管理的密钥和初始化向量。</exception>
     public static string DecryptFromFile(this string filePath, int dataIndex)
     {
         if (dataIndex is > 10 or < 1)
@@ -1304,6 +1259,7 @@ public static class RC2Crypt
             return "";
         }
 
+        EnsureKeyAndIv();
         using var tmpFileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.None, 1024, true);
         using var decryptor = _rc2Csp.CreateDecryptor(_key, _iv);
         using var msDecrypt = new PooledMemoryStream();
@@ -1329,8 +1285,10 @@ public static class RC2Crypt
     /// <param name="toEncryptText">要加密的文本数据</param>
     /// <param name="filePath">要保存的文件</param>
     /// <returns>是否加密成功</returns>
+    /// <exception cref="InvalidOperationException">未配置调用方管理的密钥和初始化向量。</exception>
     public static void EncryptToFile(this string toEncryptText, string filePath)
     {
+        EnsureKeyAndIv();
         using var tmpFileStream = new FileStream(filePath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None, 1024, true);
         using var encryptor = _rc2Csp.CreateEncryptor(_key, _iv);
         using var msEncrypt = new PooledMemoryStream();
@@ -1351,8 +1309,10 @@ public static class RC2Crypt
     /// </summary>
     /// <param name="filePath">要解密的文件</param>
     /// <returns>解密后的文本</returns>
+    /// <exception cref="InvalidOperationException">未配置调用方管理的密钥和初始化向量。</exception>
     public static string DecryptFromFile(this string filePath)
     {
+        EnsureKeyAndIv();
         using var tmpFileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.None, 1024, true);
         using var decryptor = _rc2Csp.CreateDecryptor(_key, _iv);
         using var msDecrypt = new PooledMemoryStream();
@@ -1524,6 +1484,14 @@ public static class RC2Crypt
 
             offset += bytesRead;
             count -= bytesRead;
+        }
+    }
+
+    private static void EnsureKeyAndIv()
+    {
+        if (_key == null || _iv == null)
+        {
+            throw new InvalidOperationException("Configure a caller-managed IV and key with SetIV and SetKey, or use an overload that accepts them.");
         }
     }
 

@@ -12,18 +12,19 @@ public static class IPAddressExtensions
     /// <returns></returns>
     public static bool IsPrivateIP(this IPAddress ip)
     {
-        if (IPAddress.IsLoopback(ip)) return true;
         ip = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        if (IPAddress.IsLoopback(ip)) return true;
         byte[] bytes = ip.GetAddressBytes();
         return ip.AddressFamily switch
         {
+            AddressFamily.InterNetwork when bytes[0] == 0 => true,
             AddressFamily.InterNetwork when bytes[0] == 10 => true,
             AddressFamily.InterNetwork when bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127 => true,
             AddressFamily.InterNetwork when bytes[0] == 169 && bytes[1] == 254 => true,
-            AddressFamily.InterNetwork when bytes[0] == 172 && bytes[1] == 16 => true,
+            AddressFamily.InterNetwork when bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31 => true,
             AddressFamily.InterNetwork when bytes[0] == 192 && bytes[1] == 88 && bytes[2] == 99 => true,
             AddressFamily.InterNetwork when bytes[0] == 192 && bytes[1] == 168 => true,
-            AddressFamily.InterNetwork when bytes[0] == 198 && bytes[1] == 18 => true,
+            AddressFamily.InterNetwork when bytes[0] == 198 && bytes[1] is 18 or 19 => true,
             AddressFamily.InterNetwork when bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100 => true,
             AddressFamily.InterNetwork when bytes[0] == 203 && bytes[1] == 0 && bytes[2] == 113 => true,
             AddressFamily.InterNetwork when bytes[0] >= 233 => true,

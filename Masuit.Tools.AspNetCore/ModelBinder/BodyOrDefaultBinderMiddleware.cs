@@ -1,5 +1,6 @@
 ﻿using System.Net.Mime;
 using System.Text;
+using System.Xml;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
@@ -81,7 +82,15 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
 
             try
             {
-                context.Items.AddOrUpdate("BodyOrDefaultModelBinder@XmlBody", _ => XDocument.Parse(body), (_, _) => XDocument.Parse(body));
+                var settings = new XmlReaderSettings
+                {
+                    DtdProcessing = DtdProcessing.Prohibit,
+                    XmlResolver = null
+                };
+                using var stringReader = new StringReader(body);
+                using var xmlReader = XmlReader.Create(stringReader, settings);
+                var document = XDocument.Load(xmlReader);
+                context.Items.AddOrUpdate("BodyOrDefaultModelBinder@XmlBody", _ => document, (_, _) => document);
                 return next(context);
             }
             catch (Exception ex)

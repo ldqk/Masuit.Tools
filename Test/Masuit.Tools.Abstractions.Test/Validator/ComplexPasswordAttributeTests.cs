@@ -1,4 +1,7 @@
-﻿using Masuit.Tools.Core.Validator;
+﻿using System;
+using System.Diagnostics;
+using System.Linq;
+using Masuit.Tools.Core.Validator;
 using Xunit;
 
 namespace Masuit.Tools.Abstractions.Test.Validator;
@@ -131,5 +134,18 @@ public class ComplexPasswordAttributeTests
 
         // Assert
         Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void IsValid_LongPasswordWithoutSymbol_CompletesInLinearTime()
+    {
+        var attribute = new ComplexPasswordAttribute();
+        var password = string.Concat(Enumerable.Repeat("a1", 10_000));
+        var stopwatch = Stopwatch.StartNew();
+
+        var result = attribute.IsValid(password);
+
+        Assert.False(result);
+        Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(5), $"Validation took {stopwatch.Elapsed}.");
     }
 }

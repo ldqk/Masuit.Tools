@@ -49,7 +49,7 @@ public class ComplexPasswordAttribute : ValidationAttribute
             ErrorMessage = $"密码过短，至少需要{_minLength}个字符！";
             return false;
         }
-        string regStr = "";
+        string regStr = @"\A";
         if (MustNumber)
         {
             regStr += "(?=.*[0-9])"; //必须包含数字
@@ -65,24 +65,24 @@ public class ComplexPasswordAttribute : ValidationAttribute
             regStr += @"(?=([\x21-\x7e]+)[^a-zA-Z0-9])";//必须包含特殊符号
         }
 
-        var regex = new Regex($"{regStr}.{{{_minLength},{_maxLength}}}", RegexOptions.IgnorePatternWhitespace);
+        var regex = new Regex($"{regStr}.{{{_minLength},{_maxLength}}}\\z", RegexOptions.IgnorePatternWhitespace);
         if (regex.Match(pwd).Success)
         {
             return true;
         }
 
         string error = "密码强度值不够，密码";
-        if (MustNumber && !Regex.IsMatch(pwd, "(?=.*[0-9])"))
+        if (MustNumber && !Regex.IsMatch(pwd, @"\A(?=.*[0-9])"))
         {
             error += "必须包含数字，";
         }
 
-        if (MustLetter && !Regex.IsMatch(pwd, "(?=.*[a-zA-Z])"))
+        if (MustLetter && !Regex.IsMatch(pwd, @"\A(?=.*[a-zA-Z])"))
         {
             error += "必须包含小写或大写字母，";
         }
 
-        if (MustSymbol && !Regex.IsMatch(pwd, @"(?=([\x21-\x7e]+)[^a-zA-Z0-9])"))
+        if (MustSymbol && !Regex.IsMatch(pwd, @"\A(?=([\x21-\x7e]+)[^a-zA-Z0-9])"))
         {
             error += "必须包含至少一个特殊符号，";
         }
