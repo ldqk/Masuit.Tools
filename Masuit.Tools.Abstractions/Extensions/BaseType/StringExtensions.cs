@@ -331,7 +331,7 @@ namespace Masuit.Tools
                 return (false, null);
             }
 
-            var match = Regex.Match(s, @"[^@ \t\r\n]+@[^@ \t\r\n]+\.[^@ \t\r\n]+");
+            var match = Regex.Match(s, @"\A\w+([-+.]\w+)*@\w+([-.]\w+)*\.\w+([-.]\w+)*\z");
             var isMatch = match.Success;
             if (isMatch && valid)
             {
@@ -367,7 +367,7 @@ namespace Masuit.Tools
                 return (false, null);
             }
 
-            var match = Regex.Match(s, @"^\w+([-+.]\w+)*@\w+([-.]\w+)*\.\w+([-.]\w+)*$");
+            var match = Regex.Match(s, @"\A\w+([-+.]\w+)*@\w+([-.]\w+)*\.\w+([-.]\w+)*\z");
             var isMatch = match.Success;
             if (isMatch && valid)
             {

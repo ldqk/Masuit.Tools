@@ -11,6 +11,8 @@ public class IsEmailAttributeTests
     [InlineData("test@example.com", true, true)]
     [InlineData("invalid-email", false, false)]
     [InlineData("test@invalid-domain", false, false)]
+    [InlineData("a@b.com\r\nBcc: victim@x.com", false, false)]
+    [InlineData("<script>..</script> a@b.com", false, false)]
     public void IsValid_ShouldValidateEmail(string email, bool allowEmpty, bool expected)
     {
         // Arrange
