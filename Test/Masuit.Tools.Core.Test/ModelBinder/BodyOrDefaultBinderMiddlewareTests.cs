@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.IO;
 using System.Text;
@@ -189,6 +190,95 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             Assert.DoesNotContain("<script", model.Content);
         }
 
+        [Fact]
+        public async Task ComplexBinding_RespectsBindingMetadataAndPropertyFilterForJsonBody()
+        {
+            var httpContext = new DefaultHttpContext
+            {
+                RequestServices = new ServiceCollection().AddMvcCore().Services.BuildServiceProvider()
+            };
+            httpContext.Items["BodyOrDefaultModelBinder@JsonBody"] = JObject.FromObject(new
+            {
+                model = new { Name = "guest", Role = "admin", IsAdmin = true }
+            });
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.ProtectedBodyOnly))! },
+                new ModelStateDictionary());
+            var metadata = httpContext.RequestServices.GetRequiredService<IModelMetadataProvider>()
+                .GetMetadataForType(typeof(ProtectedBindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+            bindingContext.PropertyFilter = property => property.PropertyName == nameof(ProtectedBindingModel.Name);
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var model = Assert.IsType<ProtectedBindingModel>(bindingContext.Result.Model);
+            Assert.Equal("guest", model.Name);
+            Assert.False(model.IsAdmin);
+            Assert.Null(model.Role);
+        }
+
+        [Fact]
+        public async Task ComplexBinding_RespectsBindNeverForJsonBody()
+        {
+            var httpContext = new DefaultHttpContext
+            {
+                RequestServices = new ServiceCollection().AddMvcCore().Services.BuildServiceProvider()
+            };
+            httpContext.Items["BodyOrDefaultModelBinder@JsonBody"] = JObject.FromObject(new { Name = "guest", Role = "admin", IsAdmin = true });
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.ProtectedBodyOnly))! },
+                new ModelStateDictionary());
+            var metadata = httpContext.RequestServices.GetRequiredService<IModelMetadataProvider>()
+                .GetMetadataForType(typeof(ProtectedBindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var model = Assert.IsType<ProtectedBindingModel>(bindingContext.Result.Model);
+            Assert.Equal("guest", model.Name);
+            Assert.False(model.IsAdmin);
+            Assert.Equal("admin", model.Role);
+        }
+
+        [Fact]
+        public async Task ComplexBinding_RespectsBindingMetadataForJsonCollectionElements()
+        {
+            var httpContext = new DefaultHttpContext
+            {
+                RequestServices = new ServiceCollection().AddMvcCore().Services.BuildServiceProvider()
+            };
+            httpContext.Items["BodyOrDefaultModelBinder@JsonBody"] = JObject.FromObject(new
+            {
+                model = new[] { new { Name = "guest", Role = "admin", IsAdmin = true } }
+            });
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.ProtectedCollectionBodyOnly))! },
+                new ModelStateDictionary());
+            var metadata = httpContext.RequestServices.GetRequiredService<IModelMetadataProvider>()
+                .GetMetadataForType(typeof(List<ProtectedBindingModel>));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var models = Assert.IsType<List<ProtectedBindingModel>>(bindingContext.Result.Model);
+            var model = Assert.Single(models);
+            Assert.Equal("guest", model.Name);
+            Assert.False(model.IsAdmin);
+            Assert.Equal("admin", model.Role);
+        }
+
         private sealed class BinderActions
         {
             public void RouteOnly([FromBodyOrDefault(BindType.Route)] BindingModel model)
@@ -200,6 +290,14 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             }
 
             public void BodyOnly([FromBodyOrDefault(BindType.Body)] SanitizedBindingModel model)
+            {
+            }
+
+            public void ProtectedBodyOnly([FromBodyOrDefault(BindType.Body)] ProtectedBindingModel model)
+            {
+            }
+
+            public void ProtectedCollectionBodyOnly([FromBodyOrDefault(BindType.Body)] List<ProtectedBindingModel> model)
             {
             }
         }
