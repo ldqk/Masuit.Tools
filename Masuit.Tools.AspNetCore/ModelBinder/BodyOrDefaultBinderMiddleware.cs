@@ -10,7 +10,7 @@ namespace Masuit.Tools.AspNetCore.ModelBinder;
 
 public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<BodyOrDefaultBinderMiddleware> logger)
 {
-    public Task Invoke(HttpContext context)
+    public async Task Invoke(HttpContext context)
     {
         var contentType = context.Request.ContentType;
         string mediaType;
@@ -50,34 +50,38 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
         }
         else if (mediaType == "application/json")
         {
-            var body = context.GetBodyString(encoding)?.Trim();
+            var body = (await context.GetBodyStringAsync(encoding))?.Trim();
             if (string.IsNullOrWhiteSpace(body))
             {
-                return next(context);
+                await next(context);
+                return;
             }
 
             if (!(body.StartsWith("{") && body.EndsWith("}")))
             {
-                return next(context);
+                await next(context);
+                return;
             }
 
             try
             {
                 context.Items.AddOrUpdate("BodyOrDefaultModelBinder@JsonBody", _ => JObject.Parse(body), (_, _) => JObject.Parse(body));
-                return next(context);
             }
             catch (Exception ex)
             {
                 logger.LogWarning("Parsing JSON request body failed ({ExceptionType}).", ex.GetType().Name);
-                return next(context);
             }
+
+            await next(context);
+            return;
         }
         else if (mediaType == "application/xml")
         {
-            var body = context.GetBodyString(encoding)?.Trim();
+            var body = (await context.GetBodyStringAsync(encoding))?.Trim();
             if (string.IsNullOrWhiteSpace(body))
             {
-                return next(context);
+                await next(context);
+                return;
             }
 
             try
@@ -91,15 +95,16 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
                 using var xmlReader = XmlReader.Create(stringReader, settings);
                 var document = XDocument.Load(xmlReader);
                 context.Items.AddOrUpdate("BodyOrDefaultModelBinder@XmlBody", _ => document, (_, _) => document);
-                return next(context);
             }
             catch (Exception ex)
             {
                 logger.LogWarning("Parsing XML request body failed ({ExceptionType}).", ex.GetType().Name);
-                return next(context);
             }
+
+            await next(context);
+            return;
         }
 
-        return next(context);
+        await next(context);
     }
 }
