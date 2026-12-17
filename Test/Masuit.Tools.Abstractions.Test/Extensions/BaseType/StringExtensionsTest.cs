@@ -241,6 +241,14 @@ namespace Masuit.Tools.Abstractions.Test.Extensions.BaseType
         }
 
         [Fact]
+        public void Mask_ShouldMaskMultilineString()
+        {
+            var input = "123456\n789012";
+            var result = input.Mask();
+            Assert.Equal("123****9012", result);
+        }
+
+        [Fact]
         public async Task MatchEmailAsync_ShouldMatchEmail()
         {
             var input = "test@example.com";

@@ -306,13 +306,13 @@ namespace Masuit.Tools
             string masks = mask.ToString().PadLeft(4, mask);
             return s.Length switch
             {
-                >= 11 => Regex.Replace(s, "(.{3}).*(.{4})", $"$1{masks}$2"),
-                10 => Regex.Replace(s, "(.{3}).*(.{3})", $"$1{masks}$2"),
-                9 => Regex.Replace(s, "(.{2}).*(.{3})", $"$1{masks}$2"),
-                8 => Regex.Replace(s, "(.{2}).*(.{2})", $"$1{masks}$2"),
-                7 => Regex.Replace(s, "(.{1}).*(.{2})", $"$1{masks}$2"),
-                6 => Regex.Replace(s, "(.{1}).*(.{1})", $"$1{masks}$2"),
-                _ => Regex.Replace(s, "(.{1}).*", $"$1{masks}")
+                >= 11 => Regex.Replace(s, "(.{3}).*(.{4})", $"$1{masks}$2", RegexOptions.Singleline),
+                10 => Regex.Replace(s, "(.{3}).*(.{3})", $"$1{masks}$2", RegexOptions.Singleline),
+                9 => Regex.Replace(s, "(.{2}).*(.{3})", $"$1{masks}$2", RegexOptions.Singleline),
+                8 => Regex.Replace(s, "(.{2}).*(.{2})", $"$1{masks}$2", RegexOptions.Singleline),
+                7 => Regex.Replace(s, "(.{1}).*(.{2})", $"$1{masks}$2", RegexOptions.Singleline),
+                6 => Regex.Replace(s, "(.{1}).*(.{1})", $"$1{masks}$2", RegexOptions.Singleline),
+                _ => Regex.Replace(s, "(.{1}).*", $"$1{masks}", RegexOptions.Singleline)
             };
         }
 
