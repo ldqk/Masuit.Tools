@@ -58,7 +58,7 @@ internal class RSA : IDisposable
         int blockLen = RSAObject.KeySize / 8 - 2 * 20 - 2;
         if (data.Length <= blockLen)
         {
-            return RSAObject.Encrypt(data, RSAEncryptionPadding.OaepSHA1);
+            return EncryptOaepSha1(data);
         }
 
         using var dataStream = new PooledMemoryStream(data);
@@ -70,7 +70,7 @@ internal class RSA : IDisposable
         {
             var block = new byte[len];
             Array.Copy(buffer, 0, block, 0, len);
-            var enBlock = RSAObject.Encrypt(block, RSAEncryptionPadding.OaepSHA1);
+            var enBlock = EncryptOaepSha1(block);
             enStream.Write(enBlock, 0, enBlock.Length);
             len = dataStream.Read(buffer, 0, blockLen);
         }
@@ -110,7 +110,7 @@ internal class RSA : IDisposable
             int blockLen = RSAObject.KeySize / 8;
             if (data.Length <= blockLen)
             {
-                return RSAObject.Decrypt(data, RSAEncryptionPadding.OaepSHA1);
+                return DecryptOaepSha1(data);
             }
 
             using var dataStream = new PooledMemoryStream(data);
@@ -122,7 +122,7 @@ internal class RSA : IDisposable
             {
                 var block = new byte[len];
                 Array.Copy(buffer, 0, block, 0, len);
-                var deBlock = RSAObject.Decrypt(block, RSAEncryptionPadding.OaepSHA1);
+                var deBlock = DecryptOaepSha1(block);
                 deStream.Write(deBlock, 0, deBlock.Length);
                 len = dataStream.Read(buffer, 0, blockLen);
             }
@@ -197,6 +197,24 @@ internal class RSA : IDisposable
     /// 是否包含私钥
     /// </summary>
     public bool HasPrivate => !RSAObject.PublicOnly;
+
+    private byte[] EncryptOaepSha1(byte[] data)
+    {
+#if NET45
+        return RSAObject.Encrypt(data, true);
+#else
+        return RSAObject.Encrypt(data, RSAEncryptionPadding.OaepSHA1);
+#endif
+    }
+
+    private byte[] DecryptOaepSha1(byte[] data)
+    {
+#if NET45
+        return RSAObject.Decrypt(data, true);
+#else
+        return RSAObject.Decrypt(data, RSAEncryptionPadding.OaepSHA1);
+#endif
+    }
 
     public void Dispose()
     {

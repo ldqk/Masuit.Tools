@@ -285,7 +285,7 @@ internal sealed class HttpDownloadTransport : IDisposable
         var targetOrigin = new Uri(url).GetLeftPart(UriPartial.Authority);
         var headers = string.Equals(_originalOrigin, targetOrigin, StringComparison.OrdinalIgnoreCase)
             ? _headers.AllKeys
-            : Array.Empty<string>();
+            : new string[0];
         foreach (var name in headers.Where(name => !request.Headers.TryAddWithoutValidation(name, _headers.GetValues(name))))
         {
             request.Dispose();
