@@ -181,7 +181,11 @@ public static class ImageDetectExt
         try
         {
             ms.Position = 0;
-            var reader = new XmlTextReader(ms);
+            var reader = XmlReader.Create(ms, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit,
+                XmlResolver = null
+            });
             while (reader.Read())
             {
                 if (reader.LocalName == "svg" && reader.NodeType == System.Xml.XmlNodeType.Element)
