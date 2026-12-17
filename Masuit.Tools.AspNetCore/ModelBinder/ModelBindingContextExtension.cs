@@ -1,5 +1,6 @@
 ﻿using System.Net.Mime;
 using System.Text;
+using System.Threading.Tasks;
 using Masuit.Tools.Extension.Object;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -32,7 +33,7 @@ internal static class ModelBindingContextExtension
     /// <param name="context"></param>
     /// <param name="encoding"></param>
     /// <returns></returns>
-    public static string GetBodyString(this HttpContext context, Encoding encoding)
+    public static async Task<string> GetBodyStringAsync(this HttpContext context, Encoding encoding)
     {
         context.Request.EnableBuffering(); //Ensure the HttpRequest.Body can be read multipletimes
         var body = context.Request.Body;
@@ -45,7 +46,7 @@ internal static class ModelBindingContextExtension
         try
         {
             using var reader = new StreamReader(body, encoding, true, 4096, true);
-            return reader.ReadToEndAsync().GetAwaiter().GetResult();
+            return await reader.ReadToEndAsync();
         }
         finally
         {
