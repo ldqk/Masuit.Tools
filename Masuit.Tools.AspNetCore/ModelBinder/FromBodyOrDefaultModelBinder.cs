@@ -4,10 +4,13 @@ using System.Reflection;
 using System.Xml.Linq;
 using Masuit.Tools.Extension.Object;
 using Masuit.Tools.Systems;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Masuit.Tools.AspNetCore.ModelBinder;
@@ -83,7 +86,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                             }
                             else
                             {
-                                value = jtoken.ToObject(modelType);
+                                value = DeserializeJsonToken(jtoken, modelType, context.RequestServices);
                             }
                         }
                         else
@@ -104,12 +107,12 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                                 }
                                 else
                                 {
-                                    value = jtoken.ToObject(modelType);
+                                    value = DeserializeJsonToken(jtoken, modelType, context.RequestServices);
                                 }
                             }
                             else
                             {
-                                value = json.ToObject(modelType);
+                                value = DeserializeJsonToken(json, modelType, context.RequestServices);
                             }
                         }
                         catch (Exception e)
@@ -170,6 +173,36 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
         }
 
         return Task.CompletedTask;
+    }
+
+    private static object DeserializeJsonToken(JToken token, Type modelType, IServiceProvider requestServices)
+    {
+        var settings = GetNewtonsoftJsonSettings(requestServices) ?? JsonConvert.DefaultSettings?.Invoke();
+        if (settings != null)
+        {
+            return token.ToObject(modelType, JsonSerializer.Create(settings));
+        }
+
+        var options = requestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
+        return System.Text.Json.JsonSerializer.Deserialize(token.ToString(Formatting.None), modelType, options);
+    }
+
+    private static JsonSerializerSettings GetNewtonsoftJsonSettings(IServiceProvider requestServices)
+    {
+        var optionsType = Type.GetType("Microsoft.AspNetCore.Mvc.MvcNewtonsoftJsonOptions, Microsoft.AspNetCore.Mvc.NewtonsoftJson", false);
+        if (optionsType == null)
+        {
+            return null;
+        }
+
+        var optionsServiceType = typeof(IOptions<>).MakeGenericType(optionsType);
+        var options = requestServices.GetService(optionsServiceType);
+        if (options == null)
+        {
+            return null;
+        }
+
+        return optionsType.GetProperty("SerializerSettings")?.GetValue(options) as JsonSerializerSettings;
     }
 
     private static IEnumerable GetRequestData(ModelBindingContext bindingContext, Type modelType, List<BindType> bindingTypes)

@@ -10,6 +10,7 @@ using Masuit.Tools.AspNetCore.ModelBinder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Masuit.Tools.Html;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -127,6 +128,33 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             Assert.Null(model.Role);
         }
 
+        [Fact]
+        public async Task ComplexBinding_UsesConfiguredJsonSerializerForBody()
+        {
+            const string html = "<div><script>alert(1)</script><p>Safe</p></div>";
+            var httpContext = new DefaultHttpContext
+            {
+                RequestServices = new ServiceCollection().AddMvcCore().Services.BuildServiceProvider()
+            };
+            httpContext.Items["BodyOrDefaultModelBinder@JsonBody"] = JObject.FromObject(new { Content = html });
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.BodyOnly))! },
+                new ModelStateDictionary());
+            var metadata = httpContext.RequestServices.GetRequiredService<IModelMetadataProvider>()
+                .GetMetadataForType(typeof(SanitizedBindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var model = Assert.IsType<SanitizedBindingModel>(bindingContext.Result.Model);
+            Assert.Equal(html.HtmlSanitizerStandard(), model.Content);
+            Assert.DoesNotContain("<script", model.Content);
+        }
+
         private sealed class BinderActions
         {
             public void RouteOnly([FromBodyOrDefault(BindType.Route)] BindingModel model)
@@ -134,6 +162,10 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             }
 
             public void QueryOnly([FromBodyOrDefault(BindType.Query)] ProtectedBindingModel model)
+            {
+            }
+
+            public void BodyOnly([FromBodyOrDefault(BindType.Body)] SanitizedBindingModel model)
             {
             }
         }
@@ -153,6 +185,16 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             public bool IsAdmin { get; set; }
 
             public string PrivateSetter { get; private set; } = "unchanged";
+        }
+
+        private sealed class SanitizedBindingModel
+        {
+            public SanitizedBindingModel()
+            {
+            }
+
+            [HtmlSanitize]
+            public string Content { get; set; }
         }
 
         private static DefaultHttpContext CreateContext(string body, string contentType = "application/xml", long? contentLength = null)
