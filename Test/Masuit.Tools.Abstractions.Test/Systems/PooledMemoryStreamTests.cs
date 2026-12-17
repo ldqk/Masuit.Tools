@@ -80,8 +80,9 @@ public class PooledMemoryStreamTests
     public void ToArray_ShouldReturnArray()
     {
         byte[] buffer = { 1, 2, 3, 4, 5 };
-        using var stream = new PooledMemoryStream(buffer);
+        var stream = new PooledMemoryStream(buffer);
         byte[] result = stream.ToArray();
+        stream.Dispose();
         Assert.Equal(buffer, result);
     }
 
@@ -208,6 +209,23 @@ public class PooledMemoryStreamTests
         Assert.Throws<IOException>(() => stream.Write(new byte[1], 0, 1));
     }
 
+    [Fact]
+    public void ExtendingStream_ShouldClearNewlyExposedBytesAndReturnedBuffer()
+    {
+        var pool = new DirtyPool();
+        var stream = new PooledMemoryStream(pool, 8);
+
+        stream.SetLength(4);
+        Assert.Equal(new byte[4], stream.ToArray());
+
+        stream.Position = 6;
+        stream.Write(new byte[] { 1 }, 0, 1);
+        Assert.Equal(new byte[] { 0, 0, 0, 0, 0, 0, 1 }, stream.ToArray());
+
+        stream.Dispose();
+        Assert.All(Assert.Single(pool.Returned), value => Assert.Equal(0, value));
+    }
+
     private sealed class TrackingPool : ArrayPool<byte>
     {
         public readonly List<byte[]> Rented = new();
@@ -222,6 +240,33 @@ public class PooledMemoryStreamTests
 
         public override void Return(byte[] array, bool clearArray = false)
         {
+            if (clearArray)
+            {
+                Array.Clear(array);
+            }
+
+            Returned.Add(array);
+        }
+    }
+
+    private sealed class DirtyPool : ArrayPool<byte>
+    {
+        public readonly List<byte[]> Returned = new();
+
+        public override byte[] Rent(int minimumLength)
+        {
+            var buffer = new byte[minimumLength];
+            Array.Fill(buffer, (byte)0x7f);
+            return buffer;
+        }
+
+        public override void Return(byte[] array, bool clearArray = false)
+        {
+            if (clearArray)
+            {
+                Array.Clear(array);
+            }
+
             Returned.Add(array);
         }
     }

@@ -17,6 +17,8 @@ public class ComplexPasswordAttributeTests
     [InlineData("!@#$%^", false)]
     [InlineData("Pass!1", true)]
     [InlineData("P@ssw0rd", true)]
+    [InlineData("abc123 ", false)]
+    [InlineData("Password123!Password123!Password123!", false)]
     [InlineData("P@ss", false)]
     public void IsValid_DefaultSettings(string password, bool expected)
     {

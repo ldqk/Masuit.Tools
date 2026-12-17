@@ -103,7 +103,12 @@ public class FallbackJsonPropertyResolver : CamelCasePropertyNamesContractResolv
 				var fallbackProperty = CreateProperty(member, memberSerialization);
 				fallbackProperty.PropertyName = alternateName;
 				fallbackProperty.ShouldSerialize = _ => false;
-				fallbackProperty.ShouldDeserialize = _ => true;
+				if (IsDeserializeIgnored(fallbackProperty.DeclaringType, alternateName) ||
+				    IsDeserializeIgnored(fallbackProperty.DeclaringType, fallbackAttribute.PreferredName) ||
+				    IsDeserializeIgnored(fallbackProperty.DeclaringType, member.Name))
+				{
+					fallbackProperty.ShouldDeserialize = _ => false;
+				}
 				properties.Add(fallbackProperty);
 			}
 		}

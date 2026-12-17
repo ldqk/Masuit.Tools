@@ -64,7 +64,7 @@ public static class WindowsDefenderScanService
             //Scanning xxxxx  found 1 threats.
             //Scanning xxxxx  found no threats.
             var result = RunScanCommand(filePath);
-            if (result.Contains("found no threats"))
+            if (result.TrimEnd().EndsWith("found no threats.", StringComparison.OrdinalIgnoreCase))
             {
                 return new ScanResult
                 {
@@ -104,7 +104,7 @@ public static class WindowsDefenderScanService
 
             //文件夹扫描
             var result = RunScanCommand(directoryPath);
-            if (result.Contains("found no threats"))
+            if (result.TrimEnd().EndsWith("found no threats.", StringComparison.OrdinalIgnoreCase))
             {
                 return new ScanResult
                 {
@@ -159,22 +159,20 @@ public static class WindowsDefenderScanService
         var proc = new Process();
         try
         {
-            proc.StartInfo.FileName = "cmd.exe";
+            proc.StartInfo.FileName = $"{SystemParameter.WindowsDefenderPath}\\{SystemParameter.WindowsDefenderExeName}";
             proc.StartInfo.UseShellExecute = false;
             proc.StartInfo.RedirectStandardInput = true;
             proc.StartInfo.RedirectStandardOutput = true;
             proc.StartInfo.RedirectStandardError = true;
             proc.StartInfo.CreateNoWindow = true;
+            proc.StartInfo.Arguments = $"-Scan -ScanType 3 -File \"{path}\" -DisableRemediation";
             proc.Start();
-            var command = $"\"{SystemParameter.WindowsDefenderPath}\\{SystemParameter.WindowsDefenderExeName}\" -Scan -ScanType 3 -File \"{path}\" -DisableRemediation";
-            proc.StandardInput.WriteLine(command);
-            proc.StandardInput.WriteLine("exit");
             while (!proc.HasExited)
             {
                 proc.WaitForExit(1000);
             }
 
-            return proc.StandardOutput.ReadToEnd();
+            return proc.StandardOutput.ReadToEnd().Trim();
         }
         catch (Exception ex)
         {

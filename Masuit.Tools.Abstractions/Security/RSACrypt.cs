@@ -24,26 +24,33 @@ public static class RsaCrypt
     /// <returns></returns>
     public static RsaKey GenerateRsaKeys(RsaKeyType type = RsaKeyType.PKCS8, int length = 2048)
     {
-        var rsa = new RSA(length);
-        return type switch
+        if (length < 2048)
         {
-            RsaKeyType.PKCS1 => RsaKey ??= new RsaKey
+            throw new ArgumentOutOfRangeException(nameof(length), "RSA keys must be at least 2048 bits.");
+        }
+
+        using var rsa = new RSA(length);
+        var key = type switch
+        {
+            RsaKeyType.PKCS1 => new RsaKey
             {
                 PrivateKey = rsa.ToPEM_PKCS1(),
                 PublicKey = rsa.ToPEM_PKCS1(true)
             },
-            RsaKeyType.PKCS8 => RsaKey ??= new RsaKey
+            RsaKeyType.PKCS8 => new RsaKey
             {
                 PrivateKey = rsa.ToPEM_PKCS8(),
                 PublicKey = rsa.ToPEM_PKCS8(true)
             },
-            RsaKeyType.XML => RsaKey ??= new RsaKey
+            RsaKeyType.XML => new RsaKey
             {
                 PrivateKey = rsa.ToXML(),
                 PublicKey = rsa.ToXML(true)
             },
             _ => throw new ArgumentOutOfRangeException(nameof(type), type, null)
         };
+        Interlocked.CompareExchange(ref RsaKey, key, null);
+        return key;
     }
 
     #endregion RSA 的密钥产生

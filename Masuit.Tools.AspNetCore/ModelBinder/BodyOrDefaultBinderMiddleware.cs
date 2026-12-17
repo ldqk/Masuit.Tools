@@ -34,7 +34,7 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
             }
             catch (Exception e)
             {
-                logger.LogError(e, "Parsing contentType failed:" + contentType);
+                logger.LogWarning("Parsing request content type failed ({ExceptionType}).", e.GetType().Name);
                 mediaType = "multipart/form-data";
             }
         }
@@ -68,7 +68,7 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Parsing json failed:" + body);
+                logger.LogWarning("Parsing JSON request body failed ({ExceptionType}).", ex.GetType().Name);
                 return next(context);
             }
         }
@@ -95,7 +95,7 @@ public sealed class BodyOrDefaultBinderMiddleware(RequestDelegate next, ILogger<
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Parsing xml failed:" + body);
+                logger.LogWarning("Parsing XML request body failed ({ExceptionType}).", ex.GetType().Name);
                 return next(context);
             }
         }

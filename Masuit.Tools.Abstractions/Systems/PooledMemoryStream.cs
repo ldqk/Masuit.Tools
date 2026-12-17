@@ -112,7 +112,7 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
                 }
 
                 Position += offset;
-                _length = (int)Math.Max(Position, _length);
+                ExtendLengthToPosition();
                 return Position;
 
             case SeekOrigin.Begin:
@@ -122,7 +122,7 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
                 }
 
                 Position = offset;
-                _length = (int)Math.Max(Position, _length);
+                ExtendLengthToPosition();
                 return Position;
 
             case SeekOrigin.End:
@@ -137,7 +137,7 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
                 }
 
                 Position = Length + offset;
-                _length = (int)Math.Max(Position, _length);
+                ExtendLengthToPosition();
                 return Position;
 
             default:
@@ -161,6 +161,11 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
         if (value > Capacity)
         {
             SetCapacity((int)value);
+        }
+
+        if (value > _length)
+        {
+            Array.Clear(_data, _length, (int)value - _length);
         }
 
         _length = (int)value;
@@ -196,6 +201,11 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
             var growthCapacity = Capacity <= 1024 * 1024 ? Capacity * 2 : Capacity + Capacity / 4;
             var newCapacity = growthCapacity > int.MaxValue ? requiredCapacity : Math.Max(requiredCapacity, growthCapacity);
             SetCapacity((int)newCapacity);
+        }
+
+        if (Position > _length)
+        {
+            Array.Clear(_data, _length, (int)Position - _length);
         }
 
         Array.Copy(buffer, offset, _data, Position, count);
@@ -242,7 +252,10 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
     /// <returns></returns>
     public byte[] ToArray()
     {
-        return GetBuffer();
+        AssertNotDisposed();
+        var buffer = new byte[Length];
+        Buffer.BlockCopy(_data, 0, buffer, 0, buffer.Length);
+        return buffer;
     }
 
     /// <summary>
@@ -260,7 +273,7 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
 
             if (_data is {Length: > 0})
             {
-                _pool.Return(_data);
+                _pool.Return(_data, true);
             }
 
             _data = null;
@@ -275,10 +288,19 @@ public sealed class PooledMemoryStream : Stream, IEnumerable<byte>
         if (_data.Length > 0)
         {
             Array.Copy(_data, 0, newData, 0, _length);
-            _pool.Return(_data);
+            _pool.Return(_data, true);
         }
 
         _data = newData;
+    }
+
+    private void ExtendLengthToPosition()
+    {
+        if (Position > _length)
+        {
+            Array.Clear(_data, _length, (int)Position - _length);
+            _length = (int)Position;
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

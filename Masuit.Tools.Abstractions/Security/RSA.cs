@@ -8,7 +8,7 @@ namespace Masuit.Tools.Security;
 /// <summary>
 /// RSA操作类
 /// </summary>
-internal class RSA
+internal class RSA : IDisposable
 {
     /// <summary>
     /// 导出XML格式密钥对，如果convertToPublic含私钥的RSA将只返回公钥，仅含公钥的RSA不受影响
@@ -55,10 +55,10 @@ internal class RSA
     /// </summary>
     public byte[] Encrypt(byte[] data)
     {
-        int blockLen = RSAObject.KeySize / 8 - 11;
+        int blockLen = RSAObject.KeySize / 8 - 2 * 20 - 2;
         if (data.Length <= blockLen)
         {
-            return RSAObject.Encrypt(data, false);
+            return RSAObject.Encrypt(data, RSAEncryptionPadding.OaepSHA1);
         }
 
         using var dataStream = new PooledMemoryStream(data);
@@ -70,7 +70,7 @@ internal class RSA
         {
             var block = new byte[len];
             Array.Copy(buffer, 0, block, 0, len);
-            var enBlock = RSAObject.Encrypt(block, false);
+            var enBlock = RSAObject.Encrypt(block, RSAEncryptionPadding.OaepSHA1);
             enStream.Write(enBlock, 0, enBlock.Length);
             len = dataStream.Read(buffer, 0, blockLen);
         }
@@ -110,7 +110,7 @@ internal class RSA
             int blockLen = RSAObject.KeySize / 8;
             if (data.Length <= blockLen)
             {
-                return RSAObject.Decrypt(data, false);
+                return RSAObject.Decrypt(data, RSAEncryptionPadding.OaepSHA1);
             }
 
             using var dataStream = new PooledMemoryStream(data);
@@ -122,7 +122,7 @@ internal class RSA
             {
                 var block = new byte[len];
                 Array.Copy(buffer, 0, block, 0, len);
-                var deBlock = RSAObject.Decrypt(block, false);
+                var deBlock = RSAObject.Decrypt(block, RSAEncryptionPadding.OaepSHA1);
                 deStream.Write(deBlock, 0, deBlock.Length);
                 len = dataStream.Read(buffer, 0, blockLen);
             }
@@ -197,6 +197,11 @@ internal class RSA
     /// 是否包含私钥
     /// </summary>
     public bool HasPrivate => !RSAObject.PublicOnly;
+
+    public void Dispose()
+    {
+        RSAObject.Dispose();
+    }
 
     /// <summary>
     /// 用指定密钥大小创建一个新的RSA，出错抛异常

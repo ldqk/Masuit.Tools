@@ -550,7 +550,8 @@ string s = enc.DesDecrypt(); //DES解密为明文
 string enc = "123456".DesEncrypt("abcdefgh");// DES密钥加密为密文
 string s = enc.DesDecrypt("abcdefgh"); //DES密钥解密为明文
 
-RsaKey rsaKey = RsaCrypt.GenerateRsaKeys();// 生成RSA密钥对
+RsaKey rsaKey = RsaCrypt.GenerateRsaKeys();// 生成独立RSA密钥对
+// RSA加密使用OAEP-SHA1填充；此前使用PKCS#1 v1.5生成的密文需要先完成迁移。
 string encrypt = "123456".RSAEncrypt(rsaKey.PublicKey);// 公钥加密
 string s = encrypt.RSADecrypt(rsaKey.PrivateKey);// 私钥解密
 

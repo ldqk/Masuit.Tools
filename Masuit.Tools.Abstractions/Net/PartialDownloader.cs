@@ -133,7 +133,9 @@ public class PartialDownloader
                             throw new IOException("The server returned an invalid byte range.");
                     }
                     else
-                        ContentLength = response.Content.Headers.ContentLength ?? -1;
+                        ContentLength = transport.AutomaticDecompressionEnabled
+                            ? -1
+                            : response.Content.Headers.ContentLength ?? -1;
 
                     using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
                     using (var file = new FileStream(FullPath, FileMode.Create, FileAccess.Write, FileShare.Read, 65536, true))
@@ -230,11 +232,13 @@ internal sealed class HttpDownloadTransport : IDisposable
 {
     private const string DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/80.0.3987.122 Safari/537.36";
     private readonly WebHeaderCollection _headers;
+    private readonly string _originalOrigin;
 #if NET45
     private readonly int _connectionLimit;
 #endif
     internal HttpClient Client { get; }
     internal HttpClient RangeClient { get; }
+    internal bool AutomaticDecompressionEnabled { get; }
 
     internal HttpDownloadTransport(string url, Action<HttpWebRequest> configure, int connectionLimit = 1)
     {
@@ -242,8 +246,10 @@ internal sealed class HttpDownloadTransport : IDisposable
         _connectionLimit = Math.Max(1, connectionLimit);
 #endif
         var legacy = (HttpWebRequest)WebRequest.Create(url);
+        _originalOrigin = new Uri(url).GetLeftPart(UriPartial.Authority);
         legacy.UserAgent = DefaultUserAgent;
         configure?.Invoke(legacy);
+        AutomaticDecompressionEnabled = legacy.AutomaticDecompression != DecompressionMethods.None;
         _headers = legacy.Headers;
         Client = CreateClient(legacy, legacy.AutomaticDecompression);
         RangeClient = legacy.AutomaticDecompression == DecompressionMethods.None
@@ -276,7 +282,11 @@ internal sealed class HttpDownloadTransport : IDisposable
         if (servicePoint.ConnectionLimit < _connectionLimit) servicePoint.ConnectionLimit = _connectionLimit;
 #endif
         var request = new HttpRequestMessage(HttpMethod.Get, url);
-        foreach (var name in _headers.AllKeys.Where(name => !request.Headers.TryAddWithoutValidation(name, _headers.GetValues(name))))
+        var targetOrigin = new Uri(url).GetLeftPart(UriPartial.Authority);
+        var headers = string.Equals(_originalOrigin, targetOrigin, StringComparison.OrdinalIgnoreCase)
+            ? _headers.AllKeys
+            : Array.Empty<string>();
+        foreach (var name in headers.Where(name => !request.Headers.TryAddWithoutValidation(name, _headers.GetValues(name))))
         {
             request.Dispose();
             throw new NotSupportedException("The request header cannot be used with HttpClient: " + name);

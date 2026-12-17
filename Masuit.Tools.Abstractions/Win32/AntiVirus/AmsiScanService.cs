@@ -1,6 +1,7 @@
 ﻿using System;
-using System.Buffers;
 using System.IO;
+using System.Runtime.InteropServices;
+using Masuit.Tools.Systems;
 using static Masuit.Tools.Win32.AntiVirus.AmsiWrapper;
 
 namespace Masuit.Tools.Win32.AntiVirus;
@@ -68,13 +69,13 @@ public static class AmsiScanService
 			throw new ArgumentNullException(nameof(fileStream));
 		}
 
-		var fileData = ArrayPool<byte>.Shared.Rent((int)fileStream.Length);
 		try
 		{
+			using var buffer = new PooledMemoryStream();
+			fileStream.CopyTo(buffer);
 			AmsiInitialize(AppName, out var amsiContext);
 			AmsiOpenSession(amsiContext, out var amsiSession);
-			_ = fileStream.Read(fileData, 0, (int)fileStream.Length);
-			return ScanBuffer(amsiContext, amsiSession, fileData, "");
+			return ScanBuffer(amsiContext, amsiSession, buffer.ToArray(), "");
 		}
 		catch (Exception ex)
 		{
@@ -91,10 +92,6 @@ public static class AmsiScanService
 				Result = ResultCode.Exception,
 				Msg = ex.Message
 			};
-		}
-		finally
-		{
-			ArrayPool<byte>.Shared.Return(fileData);
 		}
 	}
 
@@ -144,7 +141,11 @@ public static class AmsiScanService
 	/// <returns></returns>
 	private static ScanResult ScanBuffer(nint amsiContext, nint amsiSession, byte[] bufferData, string fileName)
 	{
-		AmsiScanBuffer(amsiContext, bufferData, (uint)bufferData.Length, fileName, amsiSession, out AmsiResult amsiResult);
+		var hresult = AmsiScanBuffer(amsiContext, bufferData, (uint)bufferData.Length, fileName, amsiSession, out AmsiResult amsiResult);
+		if (hresult < 0)
+		{
+			Marshal.ThrowExceptionForHR(hresult);
+		}
 		var result = ConvertToScanResult(amsiResult);
 		return result;
 	}

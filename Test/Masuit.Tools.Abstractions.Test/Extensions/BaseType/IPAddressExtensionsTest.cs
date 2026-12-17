@@ -18,6 +18,7 @@ public class IPAddressExtensionsTest
     [InlineData("::ffff:127.0.0.1", true)]
     [InlineData("172.15.255.255", false)]
     [InlineData("172.16.0.0", true)]
+    [InlineData("172.17.0.1", true)]
     [InlineData("172.31.255.255", true)]
     [InlineData("172.32.0.0", false)]
     [InlineData("198.18.0.0", true)]

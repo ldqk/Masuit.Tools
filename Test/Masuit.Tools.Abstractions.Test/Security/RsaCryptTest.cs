@@ -54,6 +54,24 @@ namespace Masuit.Tools.Abstractions.Test.Security
         }
 
         [Fact]
+        public void GenerateRsaKeys_ShouldReturnDistinctKeys()
+        {
+            var first = RsaCrypt.GenerateRsaKeys();
+            var second = RsaCrypt.GenerateRsaKeys();
+
+            Assert.NotEqual(first.PublicKey, second.PublicKey);
+        }
+
+        [Fact]
+        public void RsaEncryption_ShouldRoundTripDataLargerThanOaepBlockSize()
+        {
+            var key = RsaCrypt.GenerateRsaKeys();
+            var value = new string('x', 512);
+
+            Assert.Equal(value, value.RSAEncrypt(key.PublicKey).RSADecrypt(key.PrivateKey));
+        }
+
+        [Fact]
         public void RsaSignatures_ShouldRejectWeakHashAlgorithms()
         {
             RsaKey rsaKey = RsaCrypt.GenerateRsaKeys();
