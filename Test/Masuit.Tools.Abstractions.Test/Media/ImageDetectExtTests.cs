@@ -93,6 +93,15 @@ public class ImageDetectExtTests
         Assert.Null(result);
     }
 
+    [Fact]
+    public void GetImageType_ShouldRejectSvgWithEntityDeclarations()
+    {
+        const string svg = "<!DOCTYPE svg [<!ENTITY title 'image'>]><svg title='&title;'/>";
+        using var ms = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(svg));
+
+        Assert.Null(ms.GetImageType());
+    }
+
     [Theory]
     [MemberData(nameof(ImageDetectorCases))]
     public void FileDetector_ShouldMatchImageDetectExt(ImageFormat imageFormat, string extension, byte[] header)
