@@ -249,6 +249,26 @@ namespace Masuit.Tools.Abstractions.Test.Extensions.BaseType
             Assert.NotNull(match);
         }
 
+        [Theory]
+        [InlineData("test@example.com", true)]
+        [InlineData("a@b.com\r\nBcc: victim@x.com", false)]
+        [InlineData("<script>..</script> a@b.com", false)]
+        [InlineData("test@example.com\n", false)]
+        public void MatchEmail_ShouldValidateEntireInput(string input, bool expected)
+        {
+            var (isMatch, match) = input.MatchEmail();
+            Assert.Equal(expected, isMatch);
+            Assert.Equal(expected, match.Success);
+        }
+
+        [Fact]
+        public async Task MatchEmailAsync_ShouldRejectTrailingNewline()
+        {
+            var (isMatch, match) = await "test@example.com\n".MatchEmailAsync();
+            Assert.False(isMatch);
+            Assert.False(match.Success);
+        }
+
         [Fact]
         public void MaskEmail_ShouldMaskEmail()
         {
