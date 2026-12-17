@@ -1,5 +1,7 @@
+using System;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Xml.Linq;
 using Microsoft.AspNetCore.Mvc;
@@ -56,6 +58,38 @@ namespace Masuit.Tools.Core.Test.ModelBinder
 
             await middleware.Invoke(context);
 
+            Assert.IsType<JObject>(context.Items["BodyOrDefaultModelBinder@JsonBody"]);
+        }
+
+        [Fact]
+        public async Task Invoke_JsonReadsBodyAsynchronouslyAndRestoresItForNextMiddleware()
+        {
+            var bodyStream = new DelayedReadStream(Encoding.UTF8.GetBytes("{}"));
+            var context = CreateContext("{}", "application/json");
+            context.Request.Body = bodyStream;
+            string downstreamBody = null;
+            var middleware = new BodyOrDefaultBinderMiddleware(async httpContext =>
+            {
+                using var reader = new StreamReader(httpContext.Request.Body, Encoding.UTF8, true, 4096, true);
+                downstreamBody = await reader.ReadToEndAsync();
+            }, NullLogger<BodyOrDefaultBinderMiddleware>.Instance);
+            var invocation = Task.Factory.StartNew(() => middleware.Invoke(context));
+
+            Task middlewareTask;
+            try
+            {
+                await bodyStream.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                middlewareTask = await invocation.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.False(middlewareTask.IsCompleted);
+            }
+            finally
+            {
+                bodyStream.ContinueReading();
+            }
+
+            await middlewareTask;
+
+            Assert.Equal("{}", downstreamBody);
             Assert.IsType<JObject>(context.Items["BodyOrDefaultModelBinder@JsonBody"]);
         }
 
@@ -205,6 +239,77 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             context.Request.ContentLength = contentLength ?? bytes.Length;
             context.Request.Body = new MemoryStream(bytes);
             return context;
+        }
+
+        private sealed class DelayedReadStream : Stream
+        {
+            private readonly byte[] content;
+            private readonly TaskCompletionSource<bool> continueReading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private int position;
+
+            public DelayedReadStream(byte[] content)
+            {
+                this.content = content;
+            }
+
+            public TaskCompletionSource<bool> ReadStarted { get; } = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public override bool CanRead => true;
+
+            public override bool CanSeek => false;
+
+            public override bool CanWrite => false;
+
+            public override long Length => throw new NotSupportedException();
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
+            public void ContinueReading()
+            {
+                continueReading.TrySetResult(true);
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                if (position == 0)
+                {
+                    ReadStarted.TrySetResult(true);
+                    await continueReading.Task.WaitAsync(cancellationToken);
+                }
+
+                var bytesToCopy = Math.Min(count, content.Length - position);
+                Array.Copy(content, position, buffer, offset, bytesToCopy);
+                position += bytesToCopy;
+                return bytesToCopy;
+            }
         }
     }
 }
