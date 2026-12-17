@@ -8,7 +8,9 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Primitives;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using Newtonsoft.Json.Serialization;
 
 namespace Masuit.Tools.AspNetCore.ModelBinder;
 
@@ -77,14 +79,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                     {
                         if (json.TryGetValue(field, StringComparison.OrdinalIgnoreCase, out var jtoken))
                         {
-                            if (jtoken.Type is JTokenType.String)
-                            {
-                                jtoken.Value<string>().TryConvertTo(modelType, out value);
-                            }
-                            else
-                            {
-                                value = jtoken.ToObject(modelType);
-                            }
+                            value = ConvertJsonValue(bindingContext, jtoken, modelType);
                         }
                         else
                         {
@@ -98,18 +93,11 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                         {
                             if (json.TryGetValue(field, StringComparison.OrdinalIgnoreCase, out var jtoken))
                             {
-                                if (jtoken.Type is JTokenType.String)
-                                {
-                                    jtoken.Value<string>().TryConvertTo(modelType, out value);
-                                }
-                                else
-                                {
-                                    value = jtoken.ToObject(modelType);
-                                }
+                                value = ConvertJsonValue(bindingContext, jtoken, modelType);
                             }
                             else
                             {
-                                value = json.ToObject(modelType);
+                                value = ConvertJsonValue(bindingContext, json, modelType);
                             }
                         }
                         catch (Exception e)
@@ -129,14 +117,20 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                         var hasValue = false;
                         foreach (var item in requestData)
                         {
-                            if (!TryGetRequestValue(item, out var key, out var itemValue) ||
-                                !IsPropertyBindingAllowed(bindingContext, modelType, key))
+                            if (!TryGetRequestValue(item, out var key, out var itemValue))
+                            {
+                                continue;
+                            }
+
+                            var propertyMetadata = bindingContext.ModelMetadata.Properties.FirstOrDefault(property =>
+                                string.Equals(property.PropertyName, key, StringComparison.OrdinalIgnoreCase));
+                            if (propertyMetadata == null || !IsPropertyBindingAllowed(bindingContext, modelType, key))
                             {
                                 continue;
                             }
 
                             var property = modelType.GetProperty(key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
-                            property.SetValue(instance, itemValue.ConvertObject(property.PropertyType));
+                            property.SetValue(instance, ConvertRequestValue(bindingContext, itemValue, property.PropertyType));
                             hasValue = true;
                         }
 
@@ -229,7 +223,12 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
 
     private static bool IsPropertyBindingAllowed(ModelBindingContext bindingContext, Type modelType, string key)
     {
-        var propertyMetadata = bindingContext.ModelMetadata.Properties.FirstOrDefault(property =>
+        return IsPropertyBindingAllowed(bindingContext, bindingContext.ModelMetadata, modelType, key);
+    }
+
+    private static bool IsPropertyBindingAllowed(ModelBindingContext bindingContext, ModelMetadata modelMetadata, Type modelType, string key)
+    {
+        var propertyMetadata = modelMetadata.Properties.FirstOrDefault(property =>
             string.Equals(property.PropertyName, key, StringComparison.OrdinalIgnoreCase));
         if (propertyMetadata is not { IsBindingAllowed: true, IsReadOnly: false } ||
             bindingContext.PropertyFilter?.Invoke(propertyMetadata) == false)
@@ -238,6 +237,188 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
         }
 
         return modelType.GetProperty(key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance)?.GetSetMethod() != null;
+    }
+
+    private static object ConvertJsonValue(ModelBindingContext bindingContext, JToken token, Type modelType, ModelMetadata modelMetadata = null)
+    {
+        if (token.Type == JTokenType.String)
+        {
+            var text = token.Value<string>();
+            if (TryParseJsonValue(text, modelType, out var json))
+            {
+                return FilterBindingAllowedProperties(bindingContext, modelType, json, modelMetadata).ToObject(modelType);
+            }
+
+            text.TryConvertTo(modelType, out var value);
+            return value;
+        }
+
+        return FilterBindingAllowedProperties(bindingContext, modelType, token.DeepClone(), modelMetadata).ToObject(modelType);
+    }
+
+    private static object ConvertRequestValue(ModelBindingContext bindingContext, object value, Type modelType)
+    {
+        var text = value switch
+        {
+            string stringValue => stringValue,
+            StringValues stringValues => stringValues.ToString(),
+            _ => null
+        };
+
+        if (text != null && TryParseJsonValue(text, modelType, out var json))
+        {
+            return FilterBindingAllowedProperties(bindingContext, modelType, json).ToObject(modelType);
+        }
+
+        if (value is JToken token)
+        {
+            return FilterBindingAllowedProperties(bindingContext, modelType, token.DeepClone()).ToObject(modelType);
+        }
+
+        return value.ConvertObject(modelType);
+    }
+
+    private static bool TryParseJsonValue(string text, Type modelType, out JToken json)
+    {
+        json = null;
+        if (string.IsNullOrWhiteSpace(text) || modelType.IsSimpleType())
+        {
+            return false;
+        }
+
+        try
+        {
+            json = JToken.Parse(text);
+            while (json.Type == JTokenType.String)
+            {
+                var nestedText = json.Value<string>();
+                if (string.IsNullOrWhiteSpace(nestedText) ||
+                    nestedText.TrimStart()[0] is not ('{' or '[' or '"'))
+                {
+                    break;
+                }
+
+                json = JToken.Parse(nestedText);
+            }
+
+            return json is JObject or JArray;
+        }
+        catch (JsonReaderException)
+        {
+            json = null;
+            return false;
+        }
+    }
+
+    private static JToken FilterBindingAllowedProperties(ModelBindingContext bindingContext, Type modelType, JToken token, ModelMetadata modelMetadata = null)
+    {
+        if (token is JObject jsonObject)
+        {
+            if (IsDictionaryType(modelType))
+            {
+                var valueType = GetDictionaryValueType(modelType);
+                if (valueType != null && valueType != typeof(object))
+                {
+                    foreach (var property in jsonObject.Properties().ToArray())
+                    {
+                        property.Value = FilterBindingAllowedProperties(bindingContext, valueType, property.Value);
+                    }
+                }
+
+                return jsonObject;
+            }
+
+            if (typeof(JToken).IsAssignableFrom(modelType) || modelType == typeof(object))
+            {
+                return jsonObject;
+            }
+
+            if (modelMetadata?.ModelType != modelType)
+            {
+                modelMetadata = bindingContext.HttpContext.RequestServices.GetService<IModelMetadataProvider>()?.GetMetadataForType(modelType);
+            }
+
+            if (modelMetadata == null)
+            {
+                return new JObject();
+            }
+
+            if (modelMetadata.Properties.Count == 0)
+            {
+                return new JObject();
+            }
+
+            var jsonContract = JsonSerializer.CreateDefault().ContractResolver.ResolveContract(modelType) as JsonObjectContract;
+            foreach (var property in jsonObject.Properties().ToArray())
+            {
+                var jsonProperty = jsonContract?.Properties.FirstOrDefault(candidate =>
+                    string.Equals(candidate.PropertyName, property.Name, StringComparison.OrdinalIgnoreCase));
+                var metadata = modelMetadata.Properties.FirstOrDefault(candidate =>
+                    string.Equals(candidate.PropertyName, property.Name, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(candidate.PropertyName, jsonProperty?.UnderlyingName, StringComparison.OrdinalIgnoreCase));
+
+                if (metadata == null || !IsPropertyBindingAllowed(bindingContext, modelMetadata, modelType, metadata.PropertyName))
+                {
+                    property.Remove();
+                    continue;
+                }
+
+                property.Value = FilterBindingAllowedProperties(bindingContext, metadata.ModelType, property.Value);
+            }
+
+            return jsonObject;
+        }
+
+        if (token is JArray jsonArray)
+        {
+            var elementType = GetCollectionElementType(modelType);
+            if (elementType != null && elementType != typeof(object))
+            {
+                for (var index = 0; index < jsonArray.Count; index++)
+                {
+                    jsonArray[index] = FilterBindingAllowedProperties(bindingContext, elementType, jsonArray[index]);
+                }
+            }
+        }
+
+        return token;
+    }
+
+    private static bool IsDictionaryType(Type type)
+    {
+        return typeof(IDictionary).IsAssignableFrom(type) ||
+               type.GetInterfaces().Append(type).Any(interfaceType =>
+                   interfaceType.IsGenericType &&
+                   (interfaceType.GetGenericTypeDefinition() == typeof(IDictionary<,>) ||
+                    interfaceType.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>)));
+    }
+
+    private static Type GetDictionaryValueType(Type type)
+    {
+        return type.GetInterfaces().Append(type)
+            .FirstOrDefault(interfaceType =>
+                interfaceType.IsGenericType &&
+                (interfaceType.GetGenericTypeDefinition() == typeof(IDictionary<,>) ||
+                 interfaceType.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>)))
+            ?.GenericTypeArguments[1];
+    }
+
+    private static Type GetCollectionElementType(Type type)
+    {
+        if (type.IsArray)
+        {
+            return type.GetElementType();
+        }
+
+        if (IsDictionaryType(type) || type == typeof(string))
+        {
+            return null;
+        }
+
+        return type.GetInterfaces().Append(type)
+            .FirstOrDefault(interfaceType =>
+                interfaceType.IsGenericType && interfaceType.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            ?.GenericTypeArguments[0];
     }
 
     /// <summary>
