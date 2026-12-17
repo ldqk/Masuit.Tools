@@ -86,7 +86,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                             }
                             else
                             {
-                                value = DeserializeJsonToken(jtoken, modelType, context.RequestServices);
+                                value = DeserializeJsonToken(FilterJsonToken(jtoken, modelType, bindingContext), modelType, context.RequestServices);
                             }
                         }
                         else
@@ -107,12 +107,12 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                                 }
                                 else
                                 {
-                                    value = DeserializeJsonToken(jtoken, modelType, context.RequestServices);
+                                    value = DeserializeJsonToken(FilterJsonToken(jtoken, modelType, bindingContext), modelType, context.RequestServices);
                                 }
                             }
                             else
                             {
-                                value = DeserializeJsonToken(json, modelType, context.RequestServices);
+                                value = DeserializeJsonToken(FilterJsonToken(json, modelType, bindingContext), modelType, context.RequestServices);
                             }
                         }
                         catch (Exception e)
@@ -185,6 +185,86 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
 
         var options = requestServices.GetRequiredService<IOptions<JsonOptions>>().Value.JsonSerializerOptions;
         return System.Text.Json.JsonSerializer.Deserialize(token.ToString(Formatting.None), modelType, options);
+    }
+
+    private static JToken FilterJsonToken(JToken token, Type modelType, ModelBindingContext bindingContext)
+    {
+        var metadataProvider = bindingContext.HttpContext.RequestServices.GetRequiredService<IModelMetadataProvider>();
+        return FilterJsonToken(token, modelType, bindingContext.PropertyFilter, metadataProvider);
+    }
+
+    private static JToken FilterJsonToken(JToken token, Type modelType, Func<ModelMetadata, bool> propertyFilter, IModelMetadataProvider metadataProvider)
+    {
+        if (typeof(JToken).IsAssignableFrom(modelType) || modelType == typeof(object) || typeof(IDictionary).IsAssignableFrom(modelType))
+        {
+            return token.DeepClone();
+        }
+
+        var dictionaryValueType = GetDictionaryValueType(modelType);
+        if (token is JObject jsonObject)
+        {
+            if (dictionaryValueType == null)
+            {
+                var metadata = metadataProvider.GetMetadataForType(modelType);
+                var filteredObject = (JObject)jsonObject.DeepClone();
+                foreach (var property in filteredObject.Properties().ToList())
+                {
+                    if (!IsPropertyBindingAllowed(metadata, propertyFilter, modelType, property.Name))
+                    {
+                        property.Remove();
+                        continue;
+                    }
+
+                    var propertyMetadata = metadata.Properties.First(candidate =>
+                        string.Equals(candidate.PropertyName, property.Name, StringComparison.OrdinalIgnoreCase));
+                    property.Value = FilterJsonToken(property.Value, propertyMetadata.ModelType, propertyFilter, metadataProvider);
+                }
+
+                return filteredObject;
+            }
+
+            var filteredDictionary = (JObject)jsonObject.DeepClone();
+            foreach (var property in filteredDictionary.Properties())
+            {
+                property.Value = FilterJsonToken(property.Value, dictionaryValueType, propertyFilter, metadataProvider);
+            }
+
+            return filteredDictionary;
+        }
+
+        if (token is JArray jsonArray && GetCollectionElementType(modelType) is { } elementType)
+        {
+            var filteredArray = (JArray)jsonArray.DeepClone();
+            for (var index = 0; index < filteredArray.Count; index++)
+            {
+                filteredArray[index] = FilterJsonToken(filteredArray[index], elementType, propertyFilter, metadataProvider);
+            }
+
+            return filteredArray;
+        }
+
+        return token.DeepClone();
+    }
+
+    private static Type GetDictionaryValueType(Type modelType)
+    {
+        var dictionaryType = modelType.GetInterfaces().Append(modelType).FirstOrDefault(type =>
+            type.IsGenericType &&
+            (type.GetGenericTypeDefinition() == typeof(IDictionary<,>) ||
+             type.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>)));
+        return dictionaryType?.GenericTypeArguments[1];
+    }
+
+    private static Type GetCollectionElementType(Type modelType)
+    {
+        if (modelType.IsArray)
+        {
+            return modelType.GetElementType();
+        }
+
+        return modelType.GetInterfaces().Append(modelType)
+            .FirstOrDefault(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+            ?.GenericTypeArguments[0];
     }
 
     private static JsonSerializerSettings GetNewtonsoftJsonSettings(IServiceProvider requestServices)
@@ -262,10 +342,15 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
 
     private static bool IsPropertyBindingAllowed(ModelBindingContext bindingContext, Type modelType, string key)
     {
-        var propertyMetadata = bindingContext.ModelMetadata.Properties.FirstOrDefault(property =>
+        return IsPropertyBindingAllowed(bindingContext.ModelMetadata, bindingContext.PropertyFilter, modelType, key);
+    }
+
+    private static bool IsPropertyBindingAllowed(ModelMetadata metadata, Func<ModelMetadata, bool> propertyFilter, Type modelType, string key)
+    {
+        var propertyMetadata = metadata.Properties.FirstOrDefault(property =>
             string.Equals(property.PropertyName, key, StringComparison.OrdinalIgnoreCase));
         if (propertyMetadata is not { IsBindingAllowed: true, IsReadOnly: false } ||
-            bindingContext.PropertyFilter?.Invoke(propertyMetadata) == false)
+            propertyFilter?.Invoke(propertyMetadata) == false)
         {
             return false;
         }
