@@ -1,10 +1,16 @@
 ﻿using Masuit.Tools.Mvc.Internal;
+using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Web;
 
 namespace Masuit.Tools.Mvc.ActionResults
 {
     public class ResumeRequest
     {
+        private const int MaxRangeCount = 16;
+        private const int MaxRangeHeaderLength = 1024;
+
         public string FileName { get; set; }
         public string ContentType { get; set; }
         public ByteRange[] Ranges { get; set; }
@@ -37,32 +43,84 @@ namespace Masuit.Tools.Mvc.ActionResults
                 return;
             }
 
-            string[] ranges = rangeHeader.Replace("bytes=", string.Empty).Split(",".ToCharArray());
-            Ranges = new ByteRange[ranges.Length];
-            for (int i = 0; i < ranges.Length; i++)
+            if (contentSize <= 0 || rangeHeader.Length > MaxRangeHeaderLength)
             {
-                const int start = 0, end = 1;
-                string[] currentRange = ranges[i].Split("-".ToCharArray());
-
-                if (long.TryParse(currentRange[end], out var parsedValue))
-                {
-                    Ranges[i].End = parsedValue;
-                }
-                else
-                {
-                    Ranges[i].End = contentSize - 1;
-                }
-
-                if (long.TryParse(currentRange[start], out parsedValue))
-                {
-                    Ranges[i].Start = parsedValue;
-                }
-                else
-                {
-                    Ranges[i].Start = contentSize - Ranges[i].End;
-                    Ranges[i].End = contentSize - 1;
-                }
+                return;
             }
+
+            rangeHeader = rangeHeader.Trim();
+            if (!rangeHeader.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            string[] ranges = rangeHeader.Substring("bytes=".Length).Split(',');
+            if (ranges.Length > MaxRangeCount)
+            {
+                return;
+            }
+
+            var parsedRanges = new List<ByteRange>(ranges.Length);
+            foreach (string range in ranges)
+            {
+                string currentRange = range.Trim();
+                int separator = currentRange.IndexOf('-');
+                if (separator < 0 || separator != currentRange.LastIndexOf('-'))
+                {
+                    return;
+                }
+
+                string rangeStart = currentRange.Substring(0, separator);
+                string rangeEnd = currentRange.Substring(separator + 1);
+                long start;
+                long end;
+
+                if (rangeStart.Length == 0)
+                {
+                    if (!long.TryParse(rangeEnd, NumberStyles.None, CultureInfo.InvariantCulture, out long suffixLength) ||
+                        suffixLength == 0)
+                    {
+                        return;
+                    }
+
+                    start = suffixLength >= contentSize ? 0 : contentSize - suffixLength;
+                    end = contentSize - 1;
+                }
+                else
+                {
+                    if (!long.TryParse(rangeStart, NumberStyles.None, CultureInfo.InvariantCulture, out start) ||
+                        start >= contentSize)
+                    {
+                        return;
+                    }
+
+                    if (rangeEnd.Length == 0)
+                    {
+                        end = contentSize - 1;
+                    }
+                    else if (!long.TryParse(rangeEnd, NumberStyles.None, CultureInfo.InvariantCulture, out end) || start > end)
+                    {
+                        return;
+                    }
+                    else if (end >= contentSize)
+                    {
+                        end = contentSize - 1;
+                    }
+                }
+
+                var parsedRange = new ByteRange { Start = start, End = end };
+                foreach (ByteRange existingRange in parsedRanges)
+                {
+                    if (parsedRange.Start <= existingRange.End && existingRange.Start <= parsedRange.End)
+                    {
+                        return;
+                    }
+                }
+
+                parsedRanges.Add(parsedRange);
+            }
+
+            Ranges = parsedRanges.ToArray();
         }
     }
 }

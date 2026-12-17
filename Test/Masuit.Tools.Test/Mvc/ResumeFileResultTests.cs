@@ -3,6 +3,7 @@ using Masuit.Tools.Mvc.ActionResults;
 using Masuit.Tools.Test.Mvc.Mocks;
 using System;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Threading;
 using Xunit;
@@ -44,6 +45,47 @@ namespace Masuit.Tools.Test.Mvc
             Thread.Sleep(100);
             var etag2 = ResumeFileResult.Util.Etag(_file2);
             Assert.NotEqual(etag1, etag2);
+        }
+
+        [Fact]
+        public void ResumeRequest_ParsesBoundedNonOverlappingRanges()
+        {
+            Request.Headers[HttpHeaders.Range] = "bytes=0-9,20-29,90-";
+
+            var request = new ResumeRequest(Context, 100);
+
+            Assert.Equal(3, request.Ranges.Length);
+            Assert.Equal(0L, request.Ranges[0].Start);
+            Assert.Equal(9L, request.Ranges[0].End);
+            Assert.Equal(20L, request.Ranges[1].Start);
+            Assert.Equal(29L, request.Ranges[1].End);
+            Assert.Equal(90L, request.Ranges[2].Start);
+            Assert.Equal(99L, request.Ranges[2].End);
+        }
+
+        [Fact]
+        public void ResumeRequest_IgnoresTooManyRanges()
+        {
+            Request.Headers[HttpHeaders.Range] = "bytes=" + string.Join(",", Enumerable.Range(0, 17).Select(i => $"{i * 2}-{i * 2}"));
+
+            var request = new ResumeRequest(Context, 100);
+
+            Assert.False(request.IsRangeRequest);
+        }
+
+        [Theory]
+        [InlineData("bytes=0-10,10-20")]
+        [InlineData("bytes=10-0")]
+        [InlineData("bytes=100-")]
+        [InlineData("bytes=0-1,invalid")]
+        [InlineData("bytes=--1")]
+        public void ResumeRequest_IgnoresOverlappingOrInvalidRanges(string range)
+        {
+            Request.Headers[HttpHeaders.Range] = range;
+
+            var request = new ResumeRequest(Context, 100);
+
+            Assert.False(request.IsRangeRequest);
         }
 
         [Fact]
