@@ -61,7 +61,17 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
             }
             else
             {
-                if (bindingContext.HttpContext.Items.TryGetValue("BodyOrDefaultModelBinder@JsonBody", out var obj) && obj is JObject json)
+                var bindingTypes = attr.Type == BindType.Default
+                    ? BindTypes
+                    : BindTypes.Where(type => (attr.Type & type) == type).ToList();
+                if (attr.Type != BindType.Default && (attr.Type & BindType.Services) == BindType.Services)
+                {
+                    bindingTypes.Add(BindType.Services);
+                }
+
+                if (bindingTypes.Contains(BindType.Body) &&
+                    bindingContext.HttpContext.Items.TryGetValue("BodyOrDefaultModelBinder@JsonBody", out var obj) &&
+                    obj is JObject json)
                 {
                     if (modelType.IsArray || modelType.IsGenericType && modelType.GenericTypeArguments.Length == 1)
                     {
@@ -78,7 +88,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                         }
                         else
                         {
-                            logger.LogWarning($"TraceIdentifier：{context.TraceIdentifier}，BodyOrDefaultModelBinder从{json}中获取{field}失败！");
+                            logger.LogWarning("BodyOrDefaultModelBinder could not find request field {FieldName}.", field);
                         }
                     }
                     else
@@ -104,7 +114,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
                         }
                         catch (Exception e)
                         {
-                            logger.LogError(e, e.Message, json.ToString());
+                            logger.LogError("Failed to deserialize JSON for model type {ModelType} ({ExceptionType}).", modelType.Name, e.GetType().Name);
                             exception = e;
                         }
                     }
@@ -112,56 +122,33 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
 
                 if (value == null)
                 {
-                    var (requestData, keys) = GetRequestData(bindingContext, modelType);
-                    if (keys.Any())
+                    var requestData = GetRequestData(bindingContext, modelType, bindingTypes);
+                    if (requestData != null)
                     {
                         var instance = Activator.CreateInstance(modelType);
-                        switch (requestData)
+                        var hasValue = false;
+                        foreach (var item in requestData)
                         {
-                            case IEnumerable<KeyValuePair<string, StringValues>> stringValues:
-                                {
-                                    foreach (var item in stringValues)
-                                    {
-                                        var property = modelType.GetProperty(item.Key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
-                                        if (property != null)
-                                        {
-                                            property.SetValue(instance, item.Value.ConvertObject(property.PropertyType));
-                                        }
-                                    }
+                            if (!TryGetRequestValue(item, out var key, out var itemValue) ||
+                                !IsPropertyBindingAllowed(bindingContext, modelType, key))
+                            {
+                                continue;
+                            }
 
-                                    break;
-                                }
-                            case IEnumerable<KeyValuePair<string, string>> strs:
-                                {
-                                    //处理Cookie
-                                    foreach (var item in strs)
-                                    {
-                                        var property = modelType.GetProperty(item.Key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
-                                        if (property != null)
-                                        {
-                                            property.SetValue(instance, item.Value.ConvertObject(property.PropertyType));
-                                        }
-                                    }
-
-                                    break;
-                                }
-                            case IEnumerable<KeyValuePair<string, object>> objects:
-                                {
-                                    //处理路由
-                                    foreach (var item in objects)
-                                    {
-                                        var property = modelType.GetProperty(item.Key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
-                                        if (property != null)
-                                        {
-                                            property.SetValue(instance, item.Value.ConvertObject(property.PropertyType));
-                                        }
-                                    }
-
-                                    break;
-                                }
+                            var property = modelType.GetProperty(key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance);
+                            property.SetValue(instance, itemValue.ConvertObject(property.PropertyType));
+                            hasValue = true;
                         }
 
-                        value = instance;
+                        if (hasValue)
+                        {
+                            value = instance;
+                        }
+                    }
+
+                    if (value == null && bindingTypes.Contains(BindType.Services))
+                    {
+                        value = context.RequestServices.GetService(modelType);
                     }
                 }
             }
@@ -185,30 +172,72 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
         return Task.CompletedTask;
     }
 
-    private static (IEnumerable data, List<string> keys) GetRequestData(ModelBindingContext bindingContext, Type type)
+    private static IEnumerable GetRequestData(ModelBindingContext bindingContext, Type modelType, List<BindType> bindingTypes)
     {
         var request = bindingContext.HttpContext.Request;
-        var props = type.GetProperties().Select(t => t.Name).ToList();
-        var query = props.Except(request.Query.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var headers = props.Except(request.Headers.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var cookies = props.Except(request.Cookies.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var routes = props.Except(bindingContext.ActionContext.RouteData.Values.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-        var list = new List<KeyValuePair<List<string>, IEnumerable>>()
-        {
-            new(query, request.Query),
-            new(headers, request.Headers),
-            new(cookies, request.Cookies),
-            new(routes, bindingContext.ActionContext.RouteData.Values),
-        };
+        var candidates = new List<IEnumerable>();
+        if (bindingTypes.Contains(BindType.Query)) candidates.Add(request.Query);
+        if (bindingTypes.Contains(BindType.Header)) candidates.Add(request.Headers);
+        if (bindingTypes.Contains(BindType.Cookie)) candidates.Add(request.Cookies);
+        if (bindingTypes.Contains(BindType.Route)) candidates.Add(bindingContext.ActionContext.RouteData.Values);
+        if (bindingTypes.Contains(BindType.Form) && request.HasFormContentType) candidates.Add(request.Form);
 
-        if (request.HasFormContentType && request.Form.Count > 0)
+        return candidates
+            .Select(data => (Data: data, MatchCount: CountBindableProperties(data, bindingContext, modelType)))
+            .OrderByDescending(candidate => candidate.MatchCount)
+            .FirstOrDefault(candidate => candidate.MatchCount > 0)
+            .Data;
+    }
+
+    private static int CountBindableProperties(IEnumerable requestData, ModelBindingContext bindingContext, Type modelType)
+    {
+        var count = 0;
+        foreach (var item in requestData)
         {
-            var forms = props.Except(request.Form.Keys, StringComparer.OrdinalIgnoreCase).ToList();
-            list.Add(new KeyValuePair<List<string>, IEnumerable>(forms, request.Form));
+            if (TryGetRequestValue(item, out var key, out _) &&
+                IsPropertyBindingAllowed(bindingContext, modelType, key))
+            {
+                count++;
+            }
         }
 
-        var kv = list.OrderBy(t => t.Key.Count).FirstOrDefault();
-        return (kv.Value, props.Except(kv.Key).ToList());
+        return count;
+    }
+
+    private static bool TryGetRequestValue(object item, out string key, out object value)
+    {
+        switch (item)
+        {
+            case KeyValuePair<string, StringValues> stringValue:
+                key = stringValue.Key;
+                value = stringValue.Value;
+                return true;
+            case KeyValuePair<string, string> stringPair:
+                key = stringPair.Key;
+                value = stringPair.Value;
+                return true;
+            case KeyValuePair<string, object> objectPair:
+                key = objectPair.Key;
+                value = objectPair.Value;
+                return true;
+            default:
+                key = null;
+                value = null;
+                return false;
+        }
+    }
+
+    private static bool IsPropertyBindingAllowed(ModelBindingContext bindingContext, Type modelType, string key)
+    {
+        var propertyMetadata = bindingContext.ModelMetadata.Properties.FirstOrDefault(property =>
+            string.Equals(property.PropertyName, key, StringComparison.OrdinalIgnoreCase));
+        if (propertyMetadata is not { IsBindingAllowed: true, IsReadOnly: false } ||
+            bindingContext.PropertyFilter?.Invoke(propertyMetadata) == false)
+        {
+            return false;
+        }
+
+        return modelType.GetProperty(key, BindingFlags.IgnoreCase | BindingFlags.Public | BindingFlags.Instance)?.GetSetMethod() != null;
     }
 
     /// <summary>
@@ -231,7 +260,7 @@ public class FromBodyOrDefaultModelBinder(ILogger<FromBodyOrDefaultModelBinder> 
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Parsing contentType failed:" + context.Request.ContentType);
+                logger.LogWarning("Parsing request content type failed ({ExceptionType}).", ex.GetType().Name);
                 mediaType = "multipart/form-data";
             }
         }

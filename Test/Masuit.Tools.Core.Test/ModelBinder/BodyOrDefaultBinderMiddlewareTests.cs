@@ -2,9 +2,15 @@ using System.IO;
 using System.Text;
 using System.Threading.Tasks;
 using System.Xml.Linq;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
+using Microsoft.AspNetCore.Routing;
 using Masuit.Tools.AspNetCore.ModelBinder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace Masuit.Tools.Core.Test.ModelBinder
@@ -41,12 +47,120 @@ namespace Masuit.Tools.Core.Test.ModelBinder
             Assert.Equal("x", document.Root!.Value);
         }
 
-        private static DefaultHttpContext CreateContext(string body)
+        [Fact]
+        public async Task Invoke_JsonWithOversizedContentLength_UsesBoundedBuffer()
+        {
+            var context = CreateContext("{}", "application/json", int.MaxValue);
+            var middleware = new BodyOrDefaultBinderMiddleware(_ => Task.CompletedTask, NullLogger<BodyOrDefaultBinderMiddleware>.Instance);
+
+            await middleware.Invoke(context);
+
+            Assert.IsType<JObject>(context.Items["BodyOrDefaultModelBinder@JsonBody"]);
+        }
+
+        [Fact]
+        public async Task ComplexBinding_UsesOnlyConfiguredRequestSource()
+        {
+            var httpContext = new DefaultHttpContext();
+            httpContext.Request.QueryString = new QueryString("?Name=query-value");
+            var routeData = new RouteData();
+            routeData.Values["Name"] = "route-value";
+            var actionContext = new ActionContext(
+                httpContext,
+                routeData,
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.RouteOnly))! },
+                new ModelStateDictionary());
+            var metadata = new EmptyModelMetadataProvider().GetMetadataForType(typeof(BindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var model = Assert.IsType<BindingModel>(bindingContext.Result.Model);
+            Assert.Equal("route-value", model.Name);
+        }
+
+        [Fact]
+        public async Task ComplexBinding_DoesNotBindFromUnconfiguredQuerySource()
+        {
+            var httpContext = new DefaultHttpContext();
+            httpContext.Request.QueryString = new QueryString("?Name=query-value");
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.RouteOnly))! },
+                new ModelStateDictionary());
+            var metadata = new EmptyModelMetadataProvider().GetMetadataForType(typeof(BindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            Assert.False(bindingContext.Result.IsModelSet);
+        }
+
+        [Fact]
+        public async Task ComplexBinding_RespectsBindingMetadataAndPublicSetters()
+        {
+            var httpContext = new DefaultHttpContext();
+            httpContext.Request.QueryString = new QueryString("?Name=guest&IsAdmin=true&PrivateSetter=attacker&Role=admin");
+            var actionContext = new ActionContext(
+                httpContext,
+                new RouteData(),
+                new ControllerActionDescriptor { MethodInfo = typeof(BinderActions).GetMethod(nameof(BinderActions.QueryOnly))! },
+                new ModelStateDictionary());
+            using var services = new ServiceCollection().AddMvcCore().Services.BuildServiceProvider();
+            var metadata = services.GetRequiredService<IModelMetadataProvider>().GetMetadataForType(typeof(ProtectedBindingModel));
+            var bindingContext = DefaultModelBindingContext.CreateBindingContext(
+                actionContext, new CompositeValueProvider(), metadata, null, "model");
+            bindingContext.PropertyFilter = property => property.PropertyName == nameof(ProtectedBindingModel.Name);
+
+            await new FromBodyOrDefaultModelBinder(NullLogger<FromBodyOrDefaultModelBinder>.Instance)
+                .BindModelAsync(bindingContext);
+
+            var model = Assert.IsType<ProtectedBindingModel>(bindingContext.Result.Model);
+            Assert.Equal("guest", model.Name);
+            Assert.False(model.IsAdmin);
+            Assert.Equal("unchanged", model.PrivateSetter);
+            Assert.Null(model.Role);
+        }
+
+        private sealed class BinderActions
+        {
+            public void RouteOnly([FromBodyOrDefault(BindType.Route)] BindingModel model)
+            {
+            }
+
+            public void QueryOnly([FromBodyOrDefault(BindType.Query)] ProtectedBindingModel model)
+            {
+            }
+        }
+
+        private sealed class BindingModel
+        {
+            public string Name { get; set; }
+        }
+
+        private sealed class ProtectedBindingModel
+        {
+            public string Name { get; set; }
+
+            public string Role { get; set; }
+
+            [BindNever]
+            public bool IsAdmin { get; set; }
+
+            public string PrivateSetter { get; private set; } = "unchanged";
+        }
+
+        private static DefaultHttpContext CreateContext(string body, string contentType = "application/xml", long? contentLength = null)
         {
             var bytes = Encoding.UTF8.GetBytes(body);
             var context = new DefaultHttpContext();
-            context.Request.ContentType = "application/xml";
-            context.Request.ContentLength = bytes.Length;
+            context.Request.ContentType = contentType;
+            context.Request.ContentLength = contentLength ?? bytes.Length;
             context.Request.Body = new MemoryStream(bytes);
             return context;
         }

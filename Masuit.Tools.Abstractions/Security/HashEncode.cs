@@ -13,7 +13,18 @@ public static class HashEncode
     /// 得到随机哈希加密字符串
     /// </summary>
     /// <returns>随机哈希加密字符串</returns>
-    public static string GetSecurity(this Random r) => HashEncoding(r.StrictNext().ToString());
+    public static string GetSecurity(this Random r)
+    {
+        if (r == null)
+        {
+            throw new ArgumentNullException(nameof(r));
+        }
+
+        var randomBytes = new byte[32];
+        using var randomNumberGenerator = RandomNumberGenerator.Create();
+        randomNumberGenerator.GetBytes(randomBytes);
+        return HashEncoding(Convert.ToBase64String(randomBytes));
+    }
 
     /// <summary>
     /// 哈希加密一个字符串

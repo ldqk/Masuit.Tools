@@ -1,5 +1,4 @@
 ﻿using System.ComponentModel.DataAnnotations;
-using System.Text.RegularExpressions;
 
 namespace Masuit.Tools.Core.Validator;
 
@@ -43,51 +42,37 @@ public class ComplexPasswordAttribute : ValidationAttribute
     /// <returns></returns>
     public override bool IsValid(object value)
     {
-        string pwd = value.ToString();
-        if (pwd.Length < _minLength)
+        string pwd = value?.ToString() ?? string.Empty;
+        if (pwd.Length < _minLength || pwd.Length > _maxLength)
         {
-            ErrorMessage = $"密码过短，至少需要{_minLength}个字符！";
+            ErrorMessage = $"密码长度必须在{_minLength}到{_maxLength}个字符之间！";
             return false;
         }
-        string regStr = @"\A";
-        if (MustNumber)
-        {
-            regStr += "(?=.*[0-9])"; //必须包含数字
-        }
 
-        if (MustLetter)
-        {
-            regStr += "(?=.*[a-zA-Z])";//必须包含小写或大写字母
-        }
-
-        if (MustSymbol)
-        {
-            regStr += @"(?=([\x21-\x7e]+)[^a-zA-Z0-9])";//必须包含特殊符号
-        }
-
-        var regex = new Regex($"{regStr}.{{{_minLength},{_maxLength}}}\\z", RegexOptions.IgnorePatternWhitespace);
-        if (regex.Match(pwd).Success)
+        if ((!MustNumber || pwd.Any(c => c is >= '0' and <= '9')) &&
+            (!MustLetter || pwd.Any(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z')) &&
+            (!MustSymbol || pwd.Any(c => c is >= '!' and <= '~' && c is not (>= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z'))))
         {
             return true;
         }
 
         string error = "密码强度值不够，密码";
-        if (MustNumber && !Regex.IsMatch(pwd, @"\A(?=.*[0-9])"))
+        if (MustNumber && !pwd.Any(c => c is >= '0' and <= '9'))
         {
             error += "必须包含数字，";
         }
 
-        if (MustLetter && !Regex.IsMatch(pwd, @"\A(?=.*[a-zA-Z])"))
+        if (MustLetter && !pwd.Any(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z'))
         {
             error += "必须包含小写或大写字母，";
         }
 
-        if (MustSymbol && !Regex.IsMatch(pwd, @"\A(?=([\x21-\x7e]+)[^a-zA-Z0-9])"))
+        if (MustSymbol && !pwd.Any(c => c is >= '!' and <= '~' && c is not (>= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z')))
         {
             error += "必须包含至少一个特殊符号，";
         }
 
-        ErrorMessage = error + $"至少{_minLength}个字符，最多{_maxLength}个字符！";
+        ErrorMessage = error + $"长度必须在{_minLength}到{_maxLength}个字符之间！";
         return false;
     }
 }

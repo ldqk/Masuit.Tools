@@ -264,7 +264,8 @@ public class SevenZipCompressor : ISevenZipCompressor
                 using var response = _httpClient.GetAsync(url).GetAwaiter().GetResult();
                 response.EnsureSuccessStatusCode();
                 var bytes = response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-                var name = Path.GetFileName(HttpUtility.UrlDecode(url.AbsolutePath));
+                var decodedPath = HttpUtility.UrlDecode(url.AbsolutePath).Replace('\\', '/');
+                var name = Path.GetFileName(decodedPath);
                 archive.AddEntry(GetEntryName(rootdir, name), new MemoryStream(bytes), true);
             }
             return archive;

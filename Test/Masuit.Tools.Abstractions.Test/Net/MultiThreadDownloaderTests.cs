@@ -118,6 +118,24 @@ public class MultiThreadDownloaderTests
     }
 
     [Fact]
+    public async Task DoesNotForwardConfiguredHeadersAcrossRedirectOrigins()
+    {
+        using var server = new TestServer(131072);
+        server.RedirectTo = server.Url.Replace("127.0.0.1", "localhost");
+        using var files = new TestFiles();
+        var downloader = new MultiThreadDownloader(server.Url, files.Directory, files.Output, 1);
+        downloader.Configure(request => request.Headers[HttpRequestHeader.Authorization] = "Bearer configured");
+        var completion = Completion(downloader);
+
+        downloader.Start();
+        await completion.WaitAsync(TimeSpan.FromSeconds(15));
+
+        Assert.Equal(server.Data, await File.ReadAllBytesAsync(files.Output));
+        Assert.Contains(server.RequestHeaders, request => request.Host == "127.0.0.1" && request.Header == "Bearer configured");
+        Assert.All(server.RequestHeaders.Where(request => request.Host == "localhost"), request => Assert.Empty(request.Header));
+    }
+
+    [Fact]
     public async Task SendsIfRangeWithStrongValidator()
     {
         using var server = new TestServer(1024 * 1024);
@@ -174,8 +192,10 @@ public class MultiThreadDownloaderTests
         public bool SlowAll { get; set; }
         public bool UnknownLength { get; set; }
         public bool CompressWhenAccepted { get; set; }
+        public string RedirectTo { get; set; }
         public ConcurrentQueue<string> Ranges { get; } = new();
         public ConcurrentQueue<string> Headers { get; } = new();
+        public ConcurrentQueue<(string Host, string Header)> RequestHeaders { get; } = new();
         public ConcurrentQueue<string> IfRanges { get; } = new();
         public ConcurrentQueue<string> Encodings { get; } = new();
 
@@ -189,6 +209,7 @@ public class MultiThreadDownloaderTests
             socket.Stop();
             Url = $"http://127.0.0.1:{port}/";
             _listener.Prefixes.Add(Url);
+            _listener.Prefixes.Add(Url.Replace("127.0.0.1", "localhost"));
             _listener.Start();
             _ = AcceptAsync();
         }
@@ -215,9 +236,18 @@ public class MultiThreadDownloaderTests
                 string range = context.Request.Headers["Range"];
                 Ranges.Enqueue(range ?? "");
                 Headers.Enqueue(context.Request.Headers["X-Download-Test"] ?? "");
+                RequestHeaders.Enqueue((context.Request.Url.Host, context.Request.Headers[HttpRequestHeader.Authorization.ToString()] ?? ""));
                 IfRanges.Enqueue(context.Request.Headers["If-Range"] ?? "");
                 string encoding = context.Request.Headers["Accept-Encoding"] ?? "";
                 Encodings.Enqueue(encoding);
+                if (RedirectTo != null && context.Request.Url.Host == "127.0.0.1")
+                {
+                    context.Response.StatusCode = 302;
+                    context.Response.RedirectLocation = RedirectTo;
+                    context.Response.Close();
+                    return;
+                }
+
                 context.Response.AddHeader("ETag", "\"test-version\"");
                 int start = 0;
                 int end = Data.Length - 1;
@@ -240,8 +270,11 @@ public class MultiThreadDownloaderTests
                 else if (CompressWhenAccepted && encoding.Contains("gzip"))
                 {
                     using var compressed = new MemoryStream();
-                    await using var gzip = new GZipStream(compressed, CompressionLevel.Fastest, true);
-                    await gzip.WriteAsync(Data, 0, Data.Length);
+                    await using (var gzip = new GZipStream(compressed, CompressionLevel.Fastest, true))
+                    {
+                        await gzip.WriteAsync(Data, 0, Data.Length);
+                    }
+
                     data = compressed.ToArray();
                     end = data.Length - 1;
                     context.Response.AddHeader("Content-Encoding", "gzip");

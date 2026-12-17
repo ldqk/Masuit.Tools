@@ -35,26 +35,22 @@ internal static class ModelBindingContextExtension
     public static string GetBodyString(this HttpContext context, Encoding encoding)
     {
         context.Request.EnableBuffering(); //Ensure the HttpRequest.Body can be read multipletimes
-        int contentLen = 255;
-        if (context.Request.ContentLength != null)
-        {
-            contentLen = (int)context.Request.ContentLength;
-        }
-
         var body = context.Request.Body;
-        string bodyText;
-        if (contentLen <= 0)
+        if (context.Request.ContentLength == 0)
         {
-            bodyText = "";
-        }
-        else
-        {
-            using var reader = new StreamReader(body, encoding, true, contentLen, true);
-            bodyText = reader.ReadToEndAsync().Result;
+            body.Position = 0;
+            return string.Empty;
         }
 
-        body.Position = 0;
-        return bodyText;
+        try
+        {
+            using var reader = new StreamReader(body, encoding, true, 4096, true);
+            return reader.ReadToEndAsync().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            body.Position = 0;
+        }
     }
 
     /// <summary>

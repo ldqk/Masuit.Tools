@@ -1228,6 +1228,7 @@ public abstract class AbstractCompoundFileDetailDetector : AbstractSignatureDete
         private List<Sector> GetNormalSectorChain(int secId)
         {
             var result = new List<Sector>();
+            var visited = new HashSet<int>();
             int nextSecId = secId;
             var fatSectors = GetFatSectorChain();
             var fatStream = new StreamView(fatSectors, GetSectorSize(), fatSectors.Count * GetSectorSize(), null, SourceStream);
@@ -1246,6 +1247,11 @@ public abstract class AbstractCompoundFileDetailDetector : AbstractSignatureDete
                 if (nextSecId >= _sectors.Count)
                 {
                     throw new InvalidDataException($"Next Sector ID reference an out of range sector. NextID : {nextSecId} while sector count {_sectors.Count}");
+                }
+
+                if (!visited.Add(nextSecId))
+                {
+                    throw new InvalidDataException("Cyclic sector chain found. File is corrupted");
                 }
 
                 var s = _sectors[nextSecId];
@@ -1277,6 +1283,7 @@ public abstract class AbstractCompoundFileDetailDetector : AbstractSignatureDete
         private List<Sector> GetMiniSectorChain(int secId)
         {
             List<Sector> result = [];
+            var visited = new HashSet<int>();
             if (secId == Sector.Endofchain)
             {
                 return result;
@@ -1293,6 +1300,11 @@ public abstract class AbstractCompoundFileDetailDetector : AbstractSignatureDete
                 if (nextSecId == Sector.Endofchain)
                 {
                     break;
+                }
+
+                if (nextSecId < 0 || !visited.Add(nextSecId))
+                {
+                    throw new InvalidDataException("Cyclic or invalid mini sector chain found. File is corrupted");
                 }
 
                 var ms = new Sector(Sector.MinisectorSize, SourceStream);
